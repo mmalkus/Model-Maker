@@ -9,11 +9,13 @@ import { ParamsForm } from './ParamsForm'
 import type { BlockOut, DraftOut, PreviewOut, SchemaColumn } from './types'
 import { host } from './host'
 import { has } from './features'
+import { askAssistant, draftParamsPrompt, fixParamsPrompt } from './assistantHandoff'
 
 export function Inspector({
   block,
   onChanged,
   provider,
+  handOff = null,
   onOpenUpdate,
   onFixWithAI,
   onOpenInLibrary,
@@ -23,6 +25,9 @@ export function Inspector({
   // Which LLM provider to draft with -- picked in the Settings menu (see
   // Toolbar), not here; the inspector just uses whatever App hands it.
   provider: string | null
+  // Set (to why the canvas has no LLM to call) when Draft and Suggest fix
+  // hand their request to the editor's chat assistant (assistantHandoff.ts).
+  handOff?: string | null
   // Update a library block to its newer version / accept a changed built-in.
   onOpenUpdate: (block: BlockOut) => void
   // Fix a red library block's code with AI (in the block library).
@@ -225,24 +230,28 @@ export function Inspector({
   }
 
   const draftWithAI = () =>
-    run(async () => {
-      setDrafting(true)
-      try {
-        applyDraft(await api.draftBlock(block.id, instruction, provider ?? undefined))
-      } finally {
-        setDrafting(false)
-      }
-    })
+    handOff
+      ? askAssistant(draftParamsPrompt(block, instruction))
+      : run(async () => {
+          setDrafting(true)
+          try {
+            applyDraft(await api.draftBlock(block.id, instruction, provider ?? undefined))
+          } finally {
+            setDrafting(false)
+          }
+        })
 
   const suggestFix = () =>
-    run(async () => {
-      setDrafting(true)
-      try {
-        applyDraft(await api.suggestFix(block.id, undefined, provider ?? undefined))
-      } finally {
-        setDrafting(false)
-      }
-    })
+    handOff
+      ? askAssistant(fixParamsPrompt(block))
+      : run(async () => {
+          setDrafting(true)
+          try {
+            applyDraft(await api.suggestFix(block.id, undefined, provider ?? undefined))
+          } finally {
+            setDrafting(false)
+          }
+        })
 
   // Unlike draftWithAI/suggestFix, this applies immediately server-side
   // (see api.py's suggest_names -- names are purely descriptive, and every
@@ -505,7 +514,11 @@ export function Inspector({
       <div style={{ marginBottom: 12, background: 'var(--brand-light)', border: '1px solid var(--brand-border)', borderRadius: 6, padding: 8 }}>
         <div style={{ fontWeight: 600, marginBottom: 4 }}>
           Draft with AI
-          {provider && <span style={{ fontWeight: 400, color: 'var(--mm-faint)' }}> (via {provider})</span>}
+          {handOff ? (
+            <span style={{ fontWeight: 400, color: 'var(--mm-faint)' }}> (via your chat assistant)</span>
+          ) : (
+            provider && <span style={{ fontWeight: 400, color: 'var(--mm-faint)' }}> (via {provider})</span>
+          )}
         </div>
         <textarea
           ref={instructionRef}
@@ -524,14 +537,22 @@ export function Inspector({
               Suggest fix
             </button>
           )}
-          <button
-            disabled={busy || namingBusy}
-            onClick={suggestNames}
-            title="Propose a better display name for this block and a name for each of its output ports, from its category and (once it's been run) its actual output columns. Applied immediately -- purely descriptive, and collision-checked against every other port name already in this graph."
-          >
-            {namingBusy ? 'Naming…' : 'Suggest names'}
-          </button>
+          {!handOff && (
+            <button
+              disabled={busy || namingBusy}
+              onClick={suggestNames}
+              title="Propose a better display name for this block and a name for each of its output ports, from its category and (once it's been run) its actual output columns. Applied immediately -- purely descriptive, and collision-checked against every other port name already in this graph."
+            >
+              {namingBusy ? 'Naming…' : 'Suggest names'}
+            </button>
+          )}
         </div>
+        {handOff && (
+          <div style={{ color: 'var(--mm-faint)', marginTop: 4 }}>
+            No AI provider is set up for the canvas ({handOff}): Draft and Suggest fix go to your editor&apos;s chat assistant, which sets the
+            params with the Model-Maker tools. Or set up a provider in Settings.
+          </div>
+        )}
         {namesExplanation && <div style={{ marginTop: 6, color: 'var(--brand-dark)' }}>{namesExplanation}</div>}
         {drafting && (
           <div style={{ marginTop: 6, color: 'var(--brand-dark)' }}>

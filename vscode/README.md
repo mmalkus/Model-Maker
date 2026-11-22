@@ -14,9 +14,15 @@ GitHub Copilot can be the AI that drafts blocks and runs AI model builds.
   open-source requirements (polars, scikit-learn, scipy, numpy, matplotlib,
   fastapi and a few more; about 500 MB). It never installs a Model-Maker
   package and never touches your other Python environments.
-- Optional: GitHub Copilot, for the AI features. Without it, the canvas's
-  Settings offers the other providers (Anthropic, OpenAI, Gemini, a local
-  LM Studio, the Claude Code CLI).
+- Optional: an AI assistant. **Copilot Chat** (agent mode) gets the
+  Model-Maker tools automatically; **Claude Code**, **Cursor** and
+  **Windsurf** get them from one setup command (see below). They use their
+  own model, so no API key is needed.
+- The canvas's own AI buttons (Create, Edit and Fix with AI, Draft) use
+  Copilot when it's signed in, or a provider set up in the canvas's
+  Settings (Anthropic, OpenAI, Gemini, a local LM Studio, the Claude Code
+  CLI). With neither, they hand the request to your chat assistant (see
+  [AI buttons without a provider](#ai-buttons-without-a-provider)).
 
 ## Use it
 
@@ -88,9 +94,11 @@ them:
 | `#mmAddLane`, `#mmAddBlock`, `#mmSetParams`, `#mmColumnRole` | Lay out and configure the pipeline |
 | `#mmConnect`, `#mmDisconnect`, `#mmDeleteBlock` | Wire, unwire and remove blocks |
 | `#mmRun` | Runs the pipeline, or up to one block, and reports errors and leakage |
+| `#mmWaitForRun` | Waits for a run in progress (started from chat or on the canvas) to finish and reports its outcome |
 | `#mmCheck` | Checks for holdout leakage and suspicious features, with each block's decision hints |
 | `#mmCompile` | Returns the compiled Python script |
 | `#mmBlockGuide`, `#mmCheckBlockFile` | Write a new block for your library: the rules (including data too big for memory) and template, then validate the file and run its examples |
+| `#mmUpdateBlock` | Moves a placed library block to its file's current version, with a preview first |
 
 Copilot can start from nothing: ask agent mode to "create a project in
 `models/pd` and build a PD scorecard from `data/loans.csv`". It opens the
@@ -126,6 +134,26 @@ directly with that token.
 
 The same server works with the browser app: `modelmaker-mcp --url
 http://127.0.0.1:8001`.
+
+## AI buttons without a provider
+
+When the canvas has no LLM it can call (Copilot isn't signed in, no API
+key is set, the `claude` CLI isn't on `PATH`), its AI buttons (Create,
+Edit and Fix with AI in the library, Draft and Suggest fix in the
+inspector) become **Ask the assistant**. The canvas writes the request as
+a prompt, with the block, its error and the project it's in, and hands it
+to your chat assistant, which does the work with the Model-Maker tools:
+
+- **Copilot Chat**, when it's available: the chat opens in agent mode with
+  the request filled in.
+- **Anything else** (Claude Code, Cursor, Windsurf): the request is copied,
+  to paste into the assistant's chat. The notification offers **Open
+  Claude Code** when it's installed, and the setup command that gives the
+  assistant the Model-Maker tools.
+
+The assistant writes and checks the block in your library and updates the
+canvas, asking before each edit. Set up a provider in the canvas's
+Settings to draft on the canvas itself again.
 
 ## Cursor and Windsurf
 

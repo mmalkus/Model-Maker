@@ -336,3 +336,29 @@ def test_suggest_names_resolves_a_collision_with_a_numeric_suffix(client, tmp_pa
     graph = client.get("/api/graph").json()
     assert graph["blocks"][first["id"]]["port_names"] == {"out": "stub_out"}
     assert graph["blocks"][second["id"]]["port_names"] == {"out": "stub_out_2"}
+
+
+def test_active_problem_is_none_for_a_ready_provider(client):
+    assert client.get("/api/llm/settings").json()["active_problem"] is None
+
+
+def test_active_problem_reports_a_missing_api_key(client, monkeypatch):
+    for var in ("OPENAI_API_KEY", "MODELMAKER_OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    body = client.put("/api/llm/settings", json={"active_provider": "openai"}).json()
+    assert "no API key" in body["active_problem"]
+    body = client.put("/api/llm/settings", json={"settings": {"openai": {"api_key": "sk-x"}}}).json()
+    assert body["active_problem"] is None
+
+
+def test_active_problem_reports_copilot_outside_vscode(client, monkeypatch):
+    monkeypatch.delenv("MODELMAKER_COPILOT_BASE_URL", raising=False)
+    monkeypatch.delenv("MODELMAKER_COPILOT_TOKEN", raising=False)
+    body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
+    assert "Copilot" in body["active_problem"]
+
+
+def test_active_problem_reports_claude_cli_missing_from_path(client, monkeypatch):
+    monkeypatch.setattr(api_module.shutil, "which", lambda name: None)
+    body = client.put("/api/llm/settings", json={"active_provider": "claude_cli"}).json()
+    assert "claude" in body["active_problem"]

@@ -387,8 +387,8 @@ Every block's output columns get their metadata from one rule:
   (`column_param`, with a `fallback` template over the params for when
   it's unset), or by suffix (`column_suffix`, new columns only).
 - Roles: `id`, `target`, `predicted`, `weight`, `feature`, `date`,
-  `segment`, `excluded`, `unassigned`. The first five may sit on at most
-  one column. For those, `if_taken` gives the column that role instead
+  `segment`, `excluded`, `unassigned`. `id`, `target`, `predicted`,
+  `weight` and `date` may each sit on at most one column. For those, `if_taken` gives the column that role instead
   when another column already has it, and `displaced` re-tags any other
   column that has it.
 - `"new_only": true` applies a rule only when the block created the

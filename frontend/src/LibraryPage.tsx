@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { host } from './host'
 import { LibraryPanel, type LibraryView } from './LibraryPanel'
-import type { GraphOut } from './types'
+import type { GraphOut, LLMSettingsOut } from './types'
+import { handOffActive } from './assistantHandoff'
 
 // The block library in a VS Code editor tab of its own (Model-Maker: Open
 // Block Library, or the canvas's Library button), on the same backend as
@@ -19,7 +20,7 @@ export function LibraryPage() {
     view: (host.initialLibraryView as LibraryView | undefined) ?? { kind: 'browse' },
   })
   const [graph, setGraph] = useState<GraphOut | null>(null)
-  const [provider, setProvider] = useState<string | null>(null)
+  const [llmSettings, setLlmSettings] = useState<LLMSettingsOut | null>(null)
 
   const loadGraph = useCallback(() => {
     api.graph().then(setGraph).catch(() => {})
@@ -29,8 +30,8 @@ export function LibraryPage() {
     loadGraph()
     api
       .llmSettings()
-      .then((s) => setProvider(s.active_provider ?? null))
-      .catch(() => setProvider(null))
+      .then(setLlmSettings)
+      .catch(() => setLlmSettings(null))
     // The canvas edits the same graph: keep what this page shows of it
     // (where a block is placed, Fix with AI's block) current.
     const id = setInterval(() => {
@@ -54,7 +55,8 @@ export function LibraryPage() {
       page
       initialView={view.view}
       graph={graph}
-      provider={provider}
+      provider={llmSettings?.active_provider ?? null}
+      handOff={handOffActive(llmSettings) ? (llmSettings?.active_problem ?? null) : null}
       onClose={() => host.post('showCanvas')}
       onLibraryChanged={() => host.post('libraryChanged')}
       onPlace={async (file, id) => host.post('placeLibraryBlock', { file, id })}

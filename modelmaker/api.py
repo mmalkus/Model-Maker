@@ -6,6 +6,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import sys
 import types
 from contextlib import contextmanager
@@ -1303,6 +1304,24 @@ def _capable_providers() -> list[str]:
     return capable
 
 
+def _provider_problem(name: str) -> str | None:
+    """Why `name` can't take a call right now, or None when it looks ready.
+    A cheap, local check -- no network: a provider whose server is up but
+    whose model is missing still reads as ready. The VS Code canvas uses it
+    to hand an AI button over to the chat assistant instead of failing."""
+    ws = current_workspace()
+    kind = ws.kind_of(name)
+    if kind not in LLM_PROVIDER_REGISTRY:
+        return f"the {name} provider isn't available -- install its extra"
+    if kind == "copilot" and _copilot_provider.relay() is None:
+        return "GitHub Copilot is only reachable inside VS Code, through the extension"
+    if kind == "claude_cli" and shutil.which("claude") is None:
+        return "the Claude Code CLI (claude) isn't on PATH"
+    if kind in _API_KEY_ENV_VARS and not ws.resolve_api_key(name):
+        return f"no API key is set for {name}"
+    return None
+
+
 def _effective_llm_settings() -> dict[str, Any]:
     """The Settings panel's view of LLM config: every field resolved to what
     would actually be used right now (a UI override, else the env var each
@@ -1371,6 +1390,8 @@ def _effective_llm_settings() -> dict[str, Any]:
     return {
         "providers": sorted(LLM_PROVIDER_REGISTRY),
         "active_provider": active,
+        # Whether the active provider can take a call (see _provider_problem).
+        "active_problem": _provider_problem(active),
         # Tri-state: null means "each provider's own default" (on for LM
         # Studio, off elsewhere) rather than an explicit choice.
         "include_reference": _llm_settings().include_reference,

@@ -38,6 +38,8 @@ Optional extras:
 ```bash
 pip install "quantology-modelmaker[anthropic]"  # call the Anthropic API directly
 pip install "quantology-modelmaker[tui]"        # terminal UI, see below
+pip install "quantology-modelmaker[excel]"      # the Read Excel block
+pip install "quantology-modelmaker[db]"         # the Read SQL block (Postgres, MySQL, SQL Server, Oracle, ...)
 ```
 
 (Optional) the [Claude Code](https://claude.com/claude-code) CLI (`claude`)
@@ -59,7 +61,10 @@ The extension in [`vscode/`](vscode/README.md) opens a project's
 Model-Maker ships inside the extension, which runs it in a Python
 environment of its own: all it needs is Python 3.11+ and access to PyPI or
 a company mirror for the open-source requirements. It can also offer your
-GitHub Copilot models as the `copilot` AI provider.
+GitHub Copilot models as the `copilot` AI provider. Copilot Chat, Claude
+Code, Cursor and Windsurf can build models on the canvas with their own
+model, and with no AI provider set up, the canvas's AI buttons hand their
+request to that assistant, so no API key is needed.
 The pip package works on its own exactly as described here; the extension
 is another way to run it. See
 [`vscode-extension-plan.md`](vscode-extension-plan.md) for the design and
@@ -216,12 +221,13 @@ Key bindings (also shown in the footer): arrow keys move block selection;
 `w` starts/completes a wire (select the source block, `w`, select the
 target block, `w` again); `r` runs the selected block, `Shift+R` runs to
 it, `g`/`Ctrl+G` refresh the selected/all input sources, `Ctrl+R` runs
-all, `x` cancels a run, `m` toggles sample mode; `t` tags a column's role;
+all, `Ctrl+T` runs all streaming, `x` cancels a run, `m` toggles sample
+mode; `f` toggles a fullscreen preview; `t` tags a column's role;
 `i` exports the selected block's chart/image; `c` compiles; `Ctrl+D`/
 `Ctrl+F` draft with AI / suggest a fix for the selected block (`Ctrl+A`
 applies the proposal, `Esc` discards it); `Ctrl+S` saves (the project, or
 the block being edited if the inspector has focus), `Ctrl+O` opens,
-`Ctrl+Z`/`Ctrl+Y` undo/redo.
+`Ctrl+Z`/`Ctrl+Y` undo/redo, `q` quits.
 
 ## LLM provider
 
@@ -266,9 +272,10 @@ committed) and a real exported environment variable always overrides it.
 picks the provider, `MODELMAKER_LLM_MODEL` pins a model, and
 `MODELMAKER_LLM_INCLUDE_REFERENCE` (default on) controls the Polars
 reference toggle. Per provider: `lmstudio` reads `MODELMAKER_LLM_BASE_URL`
-(default `http://localhost:1234/v1`); `openai` reads `OPENAI_API_KEY` (or
-`MODELMAKER_OPENAI_API_KEY`) and `MODELMAKER_OPENAI_BASE_URL`; `gemini`
-reads `GEMINI_API_KEY` / `GOOGLE_API_KEY` (or `MODELMAKER_GEMINI_API_KEY`).
+(default `http://localhost:1234/v1`); `openai` reads
+`MODELMAKER_OPENAI_API_KEY`, else `OPENAI_API_KEY`, and
+`MODELMAKER_OPENAI_BASE_URL`; `gemini` reads `MODELMAKER_GEMINI_API_KEY`,
+else `GEMINI_API_KEY`, else `GOOGLE_API_KEY`.
 
 ```bash
 export MODELMAKER_LLM_PROVIDER=openai
@@ -367,21 +374,35 @@ Two **Settings → AI builder** switches help small models:
 ```
 modelmaker/
   api.py              FastAPI app and HTTP routes
+  assistant_api.py    /api/assistant/*: what chat assistants see (graph, catalogue, redacted summaries, leakage check)
+  assistant_mcp.py    modelmaker-mcp: the MCP server for Claude Code and other MCP clients
+  cli.py              The `modelmaker` command (check-blocks)
   blocks/             Built-in block files (data, modelling, stat tests, ...) and the new-block template
   block_library.py    Parses and validates block files (BLOCKS literal + functions)
   library_store.py    The user's block library folder: list, save, import/export, AI drafts
+  library_api.py      Library HTTP routes and block architecture summaries
+  library_updates.py  Update / Accept for placed library blocks and changed built-ins
   library_ai.py       Create with AI: drafts a library block through the validator
   sources.py          Change detection for input blocks, from their form fields
   metadata_transforms.py  Column roles for every block, from its declared "meta" rules
   llm/                Pluggable LLM providers for AI-assisted drafting
   agent/              AI model builder: tools, guards, build lifecycle, loops, MCP bridge
+  stochastic/         Stochastic engine: distributions, dependency, proxies, credit and VaR
   graph.py            Graph/block/wire data model
   session.py          Mutable project session wrapping the graph + runner
+  workspace.py        Isolated workspaces (project, settings, capabilities) for hosting several users
+  capabilities.py, features.py  What a workspace's blocks may reach, and which app features it has
+  datasets.py         Dataset, source and export providers for embedding applications
   runner.py           Block execution + caching engine
+  execution/          Where block code runs: local worker processes, the runner agent, RemoteExecutor
+  run_worker.py, worker_pool.py  What a worker process runs (incl. the too-big-for-memory check), and the pool of pre-started workers
+  cache.py            Result cache (in memory up to a budget, spilling to disk)
   compiler.py         Compiles a graph to a single Python script
   demo_data.py        Fixed-seed generator for the PD/LGD/CCF demo dataset
   packet.py           DataFramePacket: the typed value flowing over wires
   project.py          Load/save project files (JSON + block source files)
+  gitops.py           The Git panel: status, commit, push, pull
+  tui/                Textual terminal UI (modelmaker-tui)
   static/             Built frontend bundle (generated, gitignored)
 frontend/             React + Vite UI (npm run build -> modelmaker/static; npm run build:vscode -> vscode/media/webview)
 vscode/               VS Code extension: custom editor, backend manager, Copilot relay
