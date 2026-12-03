@@ -651,11 +651,18 @@ class BuildController:
 
     def _read_stale_inputs(self) -> None:
         """(Re)read the in-scope input blocks that aren't current. Caller
-        holds the run slot."""
+        holds the run slot.
+
+        An input that ran fused into the last streaming run (Runner.ran_fused)
+        is current but grey, with no output of its own: reading it again on
+        its own would collect the whole source into memory -- for a source big
+        enough to need streaming, a long read that ends red as too big."""
         graph, runner = self.session.graph, self.session.runner
         scope = self.build.scope_block_ids()
         for bid in graph.topo_order():
-            if bid in scope and graph.blocks[bid].block_type == "input" and runner.status(bid) != "green":
+            if bid not in scope or graph.blocks[bid].block_type != "input":
+                continue
+            if runner.status(bid) != "green" and not runner.ran_fused(bid):
                 runner.run_block(bid)
 
     def _reread_inputs(self) -> None:

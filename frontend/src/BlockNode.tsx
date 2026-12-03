@@ -145,7 +145,11 @@ function ProvenancePopover({
 export function BlockNode({ data, selected }: NodeProps<BlockFlowNode>) {
   const { block, onViewPort, aiPlannedChange, aiActive, onOpenBuildReport } = data
   const [provenanceOpen, setProvenanceOpen] = useState(false)
-  const color = STATUS_COLOR[block.status] ?? STATUS_COLOR.grey
+  // A block that ran inside the last streaming run's fused query has no
+  // output of its own, so its status stays grey -- but it did run, at its
+  // current version. A dashed green border says "ran, nothing kept to show".
+  const ranFused = !!block.ran_fused && block.status !== 'red' && block.status !== 'running'
+  const color = ranFused ? STATUS_COLOR.green : (STATUS_COLOR[block.status] ?? STATUS_COLOR.grey)
   const paramEntries = Object.entries(block.params)
   const aiBuilt = block.provenance?.source === 'agent'
   const aiChanged = (block.provenance?.changes?.length ?? 0) > 0
@@ -154,7 +158,7 @@ export function BlockNode({ data, selected }: NodeProps<BlockFlowNode>) {
     <div
       style={{
         position: 'relative',
-        border: `2px solid ${color}`,
+        border: `2px ${ranFused ? 'dashed' : 'solid'} ${color}`,
         borderRadius: 8,
         background: 'var(--mm-bg)',
         minWidth: 160,
@@ -339,7 +343,7 @@ export function BlockNode({ data, selected }: NodeProps<BlockFlowNode>) {
           <NodeDisplay block={block} display={block.display} />
         )}
 
-        {block.ran_fused && block.status !== 'red' && (
+        {ranFused && (
           <div
             title="Ran inside the last streaming run's fused query: it has no output of its own to show. Run it on its own to see one."
             style={{ color: 'var(--mm-fg-3)', marginTop: 4 }}

@@ -286,7 +286,12 @@ def compile_graph(
     reachable = graph.ancestors(targets)
 
     if runner is not None:
-        not_ready = sorted(b for b in reachable if runner.status(b) in ("grey", "red"))
+        # A block that ran fused into a streaming query has no cached output
+        # of its own, so it stays grey -- but it did run, at this version
+        # (Runner.ran_fused), so it's ready.
+        not_ready = sorted(
+            b for b in reachable if runner.status(b) in ("grey", "red") and not runner.ran_fused(b)
+        )
         if not_ready and strict:
             raise CompileError(f"blocks not ready to compile (grey/red): {not_ready}")
 
