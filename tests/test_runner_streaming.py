@@ -5,6 +5,8 @@ the design; these tests exercise it end to end through the public Runner
 API, same as the rest of tests/test_runner.py.
 """
 
+import pytest
+
 from modelmaker.blocks.base import PortSpec
 from modelmaker.cache import CacheStore
 from modelmaker.graph import Graph, Wire
@@ -422,6 +424,13 @@ def test_a_fused_member_drops_its_old_error_when_the_streaming_run_succeeds(tmp_
     assert all(runner.ran_fused(b) for b in ("b_read", "b_filter", "b_select"))
     assert not runner.ran_fused("b_agg")  # an exit has its own cached output
 
+    # Fused members stay grey but did run, so the graph compiles.
+    from modelmaker.compiler import CompileError, compile_graph
+
+    assert "def " in compile_graph(runner.graph, runner=runner)
+
     # Changing the block makes that run no longer describe it.
     runner.graph.blocks["b_filter"].params["expr"] = "a > 6"
     assert not runner.ran_fused("b_filter")
+    with pytest.raises(CompileError, match="b_filter"):
+        compile_graph(runner.graph, runner=runner)

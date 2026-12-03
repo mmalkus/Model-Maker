@@ -254,6 +254,25 @@ def test_preflight_blocks_until_the_anchor_has_output(tmp_path):
     assert b.plan is None
 
 
+def test_rereading_inputs_skips_one_that_ran_fused(tmp_path):
+    # A source that ran fused into a streaming run is grey with no output of
+    # its own; reading it again alone would collect the whole source.
+    from types import SimpleNamespace
+
+    session = ProjectSession(recovery_path=tmp_path / "r.json")
+    with session.edit():
+        fused = session.add_block("read_csv", name="fused", params={"path": str(DATA)})
+        unread = session.add_block("read_csv", name="unread", params={"path": str(DATA)})
+    runner = session.runner
+    runner._st(fused.id).fused_key = runner.compute_key(fused.id)
+    assert runner.status(fused.id) == "grey" and runner.ran_fused(fused.id)
+    read: list[str] = []
+    runner.run_block = lambda bid, *a, **k: read.append(bid)
+    fake = SimpleNamespace(session=session, build=SimpleNamespace(scope_block_ids=lambda: {fused.id, unread.id}))
+    BuildController._read_stale_inputs(fake)
+    assert read == [unread.id]
+
+
 def test_preflight_warns_about_stale_upstream(prepared):
     session, anchor = prepared
     with session.edit():
