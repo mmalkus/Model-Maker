@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import * as vscode from 'vscode'
+import { askAssistant } from './handoff'
 
 // The extension side of frontend/src/host.ts's VS Code host: native dialogs
 // and notifications for the canvas, which a webview can't show itself.
@@ -50,6 +51,8 @@ async function handleRequest(method: string, params: Record<string, unknown>, pr
     }
     case 'pickPath':
       return pickPath(params as PickOptions, projectFolder)
+    case 'askAssistant':
+      return askAssistant(String(params.prompt ?? ''), projectFolder)
     default:
       throw new Error(`unknown request: ${method}`)
   }

@@ -29,6 +29,7 @@ import { Toolbar } from './Toolbar'
 import type { BlockOut, BuildOut, GraphOut, LaneOut, LLMSettingsOut, PortType, RecoveryInfo } from './types'
 import { host } from './host'
 import { has } from './features'
+import { handOffActive } from './assistantHandoff'
 
 const STAMP_POLL_MS = 1500
 // How long the view stops following new and running blocks after the user
@@ -134,6 +135,10 @@ function AppInner() {
   const [reportBuildId, setReportBuildId] = useState<string | null>(null)
   const { fitView, getNodesBounds, getZoom, screenToFlowPosition, setCenter } = useReactFlow()
   const didInitialFit = useRef(false)
+
+  // Why the canvas can't call an LLM itself, when its AI buttons hand off
+  // to the editor's chat assistant instead (VS Code only).
+  const handOff = handOffActive(llmSettings) ? (llmSettings?.active_problem ?? null) : null
 
   const reloadLlmSettings = useCallback(() => {
     api.llmSettings().then(setLlmSettings).catch(() => setLlmSettings(null))
@@ -1036,6 +1041,7 @@ function AppInner() {
             block={selectedBlock}
             onChanged={reload}
             provider={llmSettings?.active_provider ?? null}
+            handOff={handOff}
             onOpenUpdate={(b) => setUpdateBlockId(b.id)}
             onFixWithAI={(b) => openLibrary({ kind: 'ai', start: { fixBlock: b.id } })}
             onOpenInLibrary={(file, id) => openLibrary({ kind: 'browse', selected: { file, id } })}
@@ -1047,6 +1053,7 @@ function AppInner() {
           initialView={libraryView}
           graph={graph}
           provider={llmSettings?.active_provider ?? null}
+          handOff={handOff}
           onClose={() => {
             setLibraryView(null)
             reload()

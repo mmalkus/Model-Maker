@@ -44,6 +44,10 @@ export interface Host {
   openText?: (content: string, language: string) => void
   getState(key: string): string | null
   setState(key: string, value: string): void
+  // Hand a request over to the editor's chat assistant (Copilot Chat,
+  // Claude Code, ...), which does it with the Model-Maker tools; VS Code
+  // only. Used when the canvas has no LLM provider of its own to call.
+  askAssistant?: (prompt: string) => Promise<void>
   // Tell the host something happened (e.g. 'saved'); a no-op in the browser.
   post(name: string, data?: unknown): void
   // Subscribe to host-initiated events (e.g. VS Code's Save / Reload).
@@ -178,6 +182,7 @@ function makeVsCodeHost(config: { apiBase: string; token: string; view?: 'canvas
     prompt: (message, defaultValue) => call<string | null>('prompt', { message, value: defaultValue }),
     notify: (message, kind = 'error') => vscode.postMessage({ kind: 'post', name: 'notify', data: { message, kind } }),
     openText: (content, language) => vscode.postMessage({ kind: 'post', name: 'openText', data: { content, language } }),
+    askAssistant: (prompt) => call<void>('askAssistant', { prompt }),
     getState: (key) => vscode.getState()?.[key] ?? null,
     setState: (key, value) => vscode.setState({ ...(vscode.getState() ?? {}), [key]: value }),
     post: (name, data) => vscode.postMessage({ kind: 'post', name, data }),

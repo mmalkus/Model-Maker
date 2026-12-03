@@ -469,6 +469,9 @@ export interface AgentLLMChoice {
 export interface LLMSettingsOut {
   providers: string[]
   active_provider: string
+  // Why the active provider can't take a call right now (no key, Copilot
+  // outside VS Code, no claude CLI), or null when it looks ready.
+  active_problem?: string | null
   include_reference: boolean | null
   settings: Record<string, LLMProviderSettings>
   // The AI builder's plan and build LLMs (see agent-builder-proposal.md §9.1).

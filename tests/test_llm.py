@@ -336,3 +336,78 @@ def test_suggest_names_resolves_a_collision_with_a_numeric_suffix(client, tmp_pa
     graph = client.get("/api/graph").json()
     assert graph["blocks"][first["id"]]["port_names"] == {"out": "stub_out"}
     assert graph["blocks"][second["id"]]["port_names"] == {"out": "stub_out_2"}
+
+
+def test_active_problem_is_none_for_a_ready_provider(client):
+    assert client.get("/api/llm/settings").json()["active_problem"] is None
+
+
+def test_active_problem_reports_a_missing_api_key(client, monkeypatch):
+    for var in ("OPENAI_API_KEY", "MODELMAKER_OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    body = client.put("/api/llm/settings", json={"active_provider": "openai"}).json()
+    assert "no API key" in body["active_problem"]
+    body = client.put("/api/llm/settings", json={"settings": {"openai": {"api_key": "sk-x"}}}).json()
+    assert body["active_problem"] is None
+
+
+def test_active_problem_reports_copilot_outside_vscode(client, monkeypatch):
+    monkeypatch.delenv("MODELMAKER_COPILOT_BASE_URL", raising=False)
+    monkeypatch.delenv("MODELMAKER_COPILOT_TOKEN", raising=False)
+    body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
+    assert "Copilot" in body["active_problem"]
+
+
+def test_active_problem_follows_the_copilot_relays_models(client, monkeypatch):
+    # The extension starts the relay even before Copilot is signed in: the
+    # relay's model list, asked when the settings are read, decides.
+    monkeypatch.setenv("MODELMAKER_COPILOT_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("MODELMAKER_COPILOT_TOKEN", "relay-token")
+    monkeypatch.setattr(api_module, "_copilot_models_seen", {})
+    models: list[dict] = []
+    monkeypatch.setattr(api_module._copilot_provider, "relay_models", lambda *a, **k: models)
+    body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
+    assert "sign in to Copilot" in body["active_problem"]
+
+    # Signed in a moment later: within the cache the old answer stands,
+    # after it the relay is asked again.
+    models.append({"id": "gpt-x"})
+    now = api_module.monotonic()
+    monkeypatch.setattr(api_module, "monotonic", lambda: now + api_module._COPILOT_MODELS_TTL - 1)
+    assert "sign in to Copilot" in client.get("/api/llm/settings").json()["active_problem"]
+    monkeypatch.setattr(api_module, "monotonic", lambda: now + api_module._COPILOT_MODELS_TTL + 1)
+    assert client.get("/api/llm/settings").json()["active_problem"] is None
+
+
+def test_active_problem_is_none_when_the_copilot_relay_cant_be_asked(client, monkeypatch):
+    monkeypatch.setenv("MODELMAKER_COPILOT_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("MODELMAKER_COPILOT_TOKEN", "relay-token")
+    monkeypatch.setattr(api_module, "_copilot_models_seen", {})
+
+    def unreachable(*a, **k):
+        raise RuntimeError("could not reach the Copilot relay")
+
+    monkeypatch.setattr(api_module._copilot_provider, "relay_models", unreachable)
+    body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
+    assert body["active_problem"] is None
+
+
+def test_provider_problem_follows_a_named_connections_kind(client, monkeypatch):
+    # A named connection (e.g. for the AI builder) is checked as its kind.
+    for var in ("OPENAI_API_KEY", "MODELMAKER_OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    client.put("/api/llm/settings", json={"settings": {"openrouter": {"kind": "openai"}}})
+    assert "no API key is set for openrouter" in api_module._provider_problem("openrouter")
+    client.put("/api/llm/settings", json={"settings": {"openrouter": {"kind": "openai", "api_key": "sk-x"}}})
+    assert api_module._provider_problem("openrouter") is None
+
+
+def test_provider_problem_reports_an_unregistered_kind(client):
+    client.put("/api/llm/settings", json={"settings": {"mystery": {"kind": "no_such_kind"}}})
+    assert "install its extra" in api_module._provider_problem("mystery")
+
+
+def test_active_problem_reports_claude_cli_missing_from_path(client, monkeypatch):
+    monkeypatch.setattr(api_module.shutil, "which", lambda name: None)
+    body = client.put("/api/llm/settings", json={"active_provider": "claude_cli"}).json()
+    assert "claude" in body["active_problem"]

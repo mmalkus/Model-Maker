@@ -6,7 +6,9 @@ import math
 import os
 import re
 import secrets
+import shutil
 import sys
+from time import monotonic
 import types
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -1303,6 +1305,55 @@ def _capable_providers() -> list[str]:
     return capable
 
 
+# The relay's answer to "any Copilot models?", for a few seconds: the
+# library tab asks for the settings every couple of seconds.
+_COPILOT_MODELS_TTL = 5.0
+_copilot_models_seen: dict[str, tuple[float, bool | None]] = {}
+
+
+def _copilot_has_models() -> bool | None:
+    """Whether the extension's Copilot relay offers any models right now --
+    it asks vscode.lm each time, so this follows Copilot loading late or
+    the user signing in. None when the relay can't be asked (no relay, or
+    it didn't answer): unknown, so not reported as a problem."""
+    relay = _copilot_provider.relay()
+    if relay is None:
+        return None
+    now = monotonic()
+    seen = _copilot_models_seen.get(relay[0])
+    if seen and now - seen[0] < _COPILOT_MODELS_TTL:
+        return seen[1]
+    try:
+        found: bool | None = bool(_copilot_provider.relay_models(*relay, timeout=2))
+    except RuntimeError:
+        found = None
+    _copilot_models_seen[relay[0]] = (now, found)
+    return found
+
+
+def _provider_problem(name: str) -> str | None:
+    """Why `name` can't take a call right now, or None when it looks ready.
+    A cheap check that doesn't call the provider itself: a provider whose
+    server is up but whose model is missing still reads as ready. For
+    copilot it asks the extension's relay on localhost for its models (up
+    to 2 s, cached 5 s), so call it for one provider, not in a loop over
+    all of them. The VS Code canvas uses it
+    to hand an AI button over to the chat assistant instead of failing."""
+    ws = current_workspace()
+    kind = ws.kind_of(name)
+    if kind not in LLM_PROVIDER_REGISTRY:
+        return f"the {name} provider isn't available -- install its extra"
+    if kind == "copilot" and _copilot_provider.relay() is None:
+        return "GitHub Copilot is only reachable inside VS Code, through the extension"
+    if kind == "copilot" and _copilot_has_models() is False:
+        return "GitHub Copilot has no models in this editor -- sign in to Copilot"
+    if kind == "claude_cli" and shutil.which("claude") is None:
+        return "the Claude Code CLI (claude) isn't on PATH"
+    if kind in _API_KEY_ENV_VARS and not ws.resolve_api_key(name):
+        return f"no API key is set for {name}"
+    return None
+
+
 def _effective_llm_settings() -> dict[str, Any]:
     """The Settings panel's view of LLM config: every field resolved to what
     would actually be used right now (a UI override, else the env var each
@@ -1371,6 +1422,8 @@ def _effective_llm_settings() -> dict[str, Any]:
     return {
         "providers": sorted(LLM_PROVIDER_REGISTRY),
         "active_provider": active,
+        # Whether the active provider can take a call (see _provider_problem).
+        "active_problem": _provider_problem(active),
         # Tri-state: null means "each provider's own default" (on for LM
         # Studio, off elsewhere) rather than an explicit choice.
         "include_reference": _llm_settings().include_reference,

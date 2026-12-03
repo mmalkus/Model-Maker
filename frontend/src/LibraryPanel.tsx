@@ -14,6 +14,7 @@ import type {
   TryOut,
 } from './types'
 import { host } from './host'
+import { askAssistant, createBlockPrompt, editBlockPrompt, fixLibraryBlockPrompt } from './assistantHandoff'
 
 // Where Create with AI starts from: a fresh block, an existing library
 // block (Edit with AI), or a red placed block (Fix with AI).
@@ -75,6 +76,7 @@ export function LibraryPanel({
   initialView,
   graph,
   provider,
+  handOff = null,
   onClose,
   onLibraryChanged,
   onPlace,
@@ -87,6 +89,9 @@ export function LibraryPanel({
   initialView: LibraryView
   graph: GraphOut | null
   provider: string | null
+  // Set (to why the canvas has no LLM to call) when AI buttons hand their
+  // request to the editor's chat assistant instead (see assistantHandoff.ts).
+  handOff?: string | null
   onClose: () => void
   onLibraryChanged: () => void
   onPlace: (file: string, id: string) => Promise<void>
@@ -234,6 +239,7 @@ export function LibraryPanel({
               library={library}
               graph={graph}
               provider={provider}
+              handOff={handOff}
               onError={setError}
               onDone={async (file, blockId, addToCanvas) => {
                 changed()
@@ -889,6 +895,7 @@ function CreateWithAI({
   library,
   graph,
   provider,
+  handOff,
   onError,
   onDone,
 }: {
@@ -896,6 +903,7 @@ function CreateWithAI({
   library: LibraryOut | null
   graph: GraphOut | null
   provider: string | null
+  handOff: string | null
   onError: (msg: string) => void
   onDone: (file: string, blockId: string, addToCanvas: boolean) => Promise<void>
 }) {
@@ -971,6 +979,24 @@ function CreateWithAI({
       .finally(() => setBusy(false))
   }
 
+  // No LLM for the canvas to call: the same request, as a prompt for the
+  // editor's chat assistant, which writes and checks the block itself.
+  // Fix with AI whose block isn't in the graph (not loaded yet, or deleted
+  // since) can't hand off: it would otherwise become "create a new block".
+  const fixMissing = !!start.fixBlock && !graph?.blocks[start.fixBlock]
+  const handOffToAssistant = () => {
+    if (fixMissing) return
+    const fixing = start.fixBlock ? graph?.blocks[start.fixBlock] : undefined
+    const info = fixing?.definition_info
+    askAssistant(
+      fixing
+        ? fixLibraryBlockPrompt({ block: fixing, file: info?.source === 'library' ? info.file : null, instruction })
+        : start.block && start.file
+          ? editBlockPrompt({ instruction, file: start.file, block: start.block })
+          : createBlockPrompt({ instruction, file: target || undefined, contextBlock: contextBlock ? graph?.blocks[contextBlock] : undefined, addToCanvas }),
+    )
+  }
+
   const tryExamples = () =>
     draft &&
     api
@@ -1042,9 +1068,24 @@ function CreateWithAI({
             Add to canvas after saving
           </label>
         )}
-        <button className="brand-primary" disabled={busy || (!instruction.trim() && !fixBlock)} onClick={() => ask()}>
-          {busy && !draft ? 'Drafting…' : draft ? 'Draft again' : '✦ Draft'}
-        </button>
+        {handOff ? (
+          <>
+            <button className="brand-primary" disabled={fixMissing || (!instruction.trim() && !fixBlock)} onClick={handOffToAssistant}>
+              ✦ Ask the assistant
+            </button>
+            {fixMissing && graph && (
+              <div style={{ ...muted, fontSize: 11 }}>The block to fix is no longer on the canvas.</div>
+            )}
+            <div style={{ ...muted, fontSize: 11 }}>
+              No AI provider is set up for the canvas ({handOff}), so this goes to your editor&apos;s chat assistant -- Copilot Chat, Claude Code,
+              Cursor or Windsurf -- which writes and checks the block with the Model-Maker tools. Or set up a provider in Settings.
+            </div>
+          </>
+        ) : (
+          <button className="brand-primary" disabled={busy || (!instruction.trim() && !fixBlock)} onClick={() => ask()}>
+            {busy && !draft ? 'Drafting…' : draft ? 'Draft again' : '✦ Draft'}
+          </button>
+        )}
         {busy && <div style={{ ...muted, fontSize: 11 }}>Asking {provider ?? 'the AI'}… {elapsed > 4 ? `${elapsed}s` : ''}</div>}
         {draft && (
           <>
@@ -1058,7 +1099,15 @@ function CreateWithAI({
         )}
       </div>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', padding: 12, gap: 8 }}>
-        {!draft ? (
+        {handOff ? (
+          <div style={{ ...muted, fontSize: 13, maxWidth: 560 }}>
+            <p>
+              Your assistant writes the block into your library -- the function, its ports and params form, its column-role rules and a small
+              self-check -- and validates it, asking before each change. It works on the canvas you have open, with your own assistant&apos;s model.
+            </p>
+            <p>When it&apos;s done, the block is in your library and, if asked, on the canvas. <strong>Reload</strong> in the library shows the new file.</p>
+          </div>
+        ) : !draft ? (
           <div style={{ ...muted, fontSize: 13, maxWidth: 560 }}>
             <p>The AI writes a library block: the function, its ports and params form, its column-role rules, and a small self-check.</p>
             <p>You review it here -- edit anything -- try it, and save it to your library. Only saved blocks can be placed on the canvas.</p>

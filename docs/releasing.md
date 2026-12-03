@@ -91,7 +91,57 @@ The extension needs:
    5. If Copilot is signed in, ask agent mode to "describe this pipeline"
       (it should call `#mmGraph`).
 
-## v0.3.3 release notes (draft)
+## v0.3.7 release notes
+
+> **Model-Maker 0.3.7**
+>
+> **No more out-of-memory crashes from a too-big table.** A block's output
+> is read in streamed batches and stopped, red, with a clear "too big to
+> hold in memory" error once it passes the memory the machine can spare
+> (about 40% of what's free when the block starts), instead of the worker
+> taking the machine down. The error says how to fix it: reduce the data in
+> the source block, or let the next block take it lazily and run streaming.
+> `MODELMAKER_COLLECT_LIMIT_MB` sets the limit; 0 turns the check off.
+>
+> **Stage CSV as Parquet takes a folder or a glob** (a set of quarterly
+> zips, say) and a `columns` list for a slim stage.
+>
+> **The canvas recovers.** Its update requests time out and never pile up,
+> and it says when it's reconnecting to the backend.
+
+## v0.3.6 release notes
+
+> **Model-Maker 0.3.6**
+>
+> **Stage CSV as Parquet**, a new block: converts large text sources (a
+> .csv/.txt, a .gz of one, or the text members of a .zip) to Parquet once,
+> streaming straight from the archive to keep memory low, and rebuilds only
+> the parts whose source changed.
+>
+> **The AI build ends with a model document**: purpose and data, each stage
+> with the choices made and the numbers behind them, deviations, results
+> per sample, limitations and next checks.
+>
+> **The canvas follows what assistants do**: it zooms out to show blocks an
+> assistant or the AI build adds, and brings running blocks into view.
+
+## v0.3.5 release notes
+
+> **Model-Maker 0.3.5**
+>
+> **Cursor and Windsurf.** The VS Code extension's **Set Up AI Agent Tools**
+> registers `modelmaker-mcp` with Cursor's or Windsurf's agent, and a
+> project an assistant opens shows its canvas in that editor.
+
+## v0.3.4 release notes
+
+> **Model-Maker 0.3.4**
+>
+> **VS Code: Claude Code finds the open canvas again.** A backend restart
+> at VS Code start-up could leave Claude Code pointed at a stopped backend,
+> so every Model-Maker tool answered "no Model-Maker canvas is open".
+
+## v0.3.3 release notes
 
 > **Model-Maker 0.3.3**
 >
