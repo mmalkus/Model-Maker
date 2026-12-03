@@ -144,12 +144,16 @@ inspector) become **Ask the assistant**. The canvas writes the request as
 a prompt, with the block, its error and the project it's in, and hands it
 to your chat assistant, which does the work with the Model-Maker tools:
 
-- **Copilot Chat**, when it's available: the chat opens in agent mode with
-  the request filled in.
-- **Anything else** (Claude Code, Cursor, Windsurf): the request is copied,
-  to paste into the assistant's chat. The notification offers **Open
-  Claude Code** when it's installed, and the setup command that gives the
-  assistant the Model-Maker tools.
+- **Copilot Chat**, when it's available: the chat opens in agent mode and
+  the request is sent.
+- **Claude Code**, when its extension is installed: a new Claude Code chat
+  opens with the request in the input box, for you to review and send. It
+  is on the clipboard too.
+- **Anything else** (Cursor, Windsurf): the request is copied, to paste
+  into the assistant's chat.
+
+When there's more than one, you pick. The notification afterwards offers
+the setup command that gives the assistant the Model-Maker tools.
 
 The assistant writes and checks the block in your library and updates the
 canvas, asking before each edit. Set up a provider in the canvas's

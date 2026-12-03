@@ -9,11 +9,14 @@ import { editorKind, MCP_CLIENTS, type McpClient } from './mcpConfig'
 // Copilot, modelmaker-mcp for Claude Code, Cursor and Windsurf) and its own
 // model, so no key is needed anywhere.
 
-// The commands the Claude Code extension opens its chat with, newest first.
-// Only offered when one is actually registered.
-const CLAUDE_CODE_OPEN_COMMANDS = ['claude-vscode.sidebar.open', 'claude-vscode.editor.open']
+// Claude Code's "Open in New Tab" command (anthropic.claude-code
+// package.json). It takes (sessionId, initialPrompt) and puts the prompt in
+// the chat's input box without sending it; with the extension set to open in
+// the sidebar it opens there instead. Those arguments aren't documented, so
+// the request is also on the clipboard in case a later version ignores them.
+export const CLAUDE_CODE_OPEN_COMMAND = 'claude-vscode.editor.open'
 
-export type HandOffTarget = 'copilot' | 'copy'
+export type HandOffTarget = 'copilot' | 'claude' | 'copy'
 
 /** The prompt as sent: the canvas's request plus which project it's about,
  * so an assistant with several canvases open picks the right one. */
@@ -21,11 +24,11 @@ export function handOffPrompt(prompt: string, projectFolder: string): string {
   return `${prompt.trim()}\n\nThe Model-Maker project is ${projectFolder}; its canvas is open in the editor. Use the Model-Maker tools.`
 }
 
-/** Where a request can go: Copilot Chat when it's there to take it, and
- * always the clipboard, for Claude Code, Cursor, Windsurf or anything else
- * with the Model-Maker MCP server. */
-export function handOffTargets(copilotChat: boolean): HandOffTarget[] {
-  return copilotChat ? ['copilot', 'copy'] : ['copy']
+/** Where a request can go: Copilot Chat and Claude Code when they're there
+ * to take it, and always the clipboard, for Cursor, Windsurf or anything
+ * else with the Model-Maker MCP server. */
+export function handOffTargets(copilotChat: boolean, claudeCode: boolean): HandOffTarget[] {
+  return [...(copilotChat ? ['copilot' as const] : []), ...(claudeCode ? ['claude' as const] : []), 'copy']
 }
 
 /** The setup command to offer after copying, for this editor's assistant. */
@@ -44,39 +47,50 @@ async function copilotChatAvailable(commands: string[]): Promise<boolean> {
   }
 }
 
+const TARGET_ITEMS = [
+  { label: '$(copilot) Copilot Chat', description: 'agent mode, with the Model-Maker tools', target: 'copilot' as const },
+  { label: 'Claude Code', description: 'opens a new chat with the request filled in', target: 'claude' as const },
+  { label: '$(clippy) Copy the request', description: 'to paste into another assistant', target: 'copy' as const },
+]
+
 export async function askAssistant(prompt: string, projectFolder: string): Promise<void> {
   const text = handOffPrompt(prompt, projectFolder)
   const commands = await vscode.commands.getCommands(true)
-  const targets = handOffTargets(await copilotChatAvailable(commands))
+  const editor = editorKind(vscode.env.appName)
+  const claudeCode = editor === 'vscode' && commands.includes(CLAUDE_CODE_OPEN_COMMAND)
+  const targets = handOffTargets(await copilotChatAvailable(commands), claudeCode)
 
   let target: HandOffTarget | undefined = targets[0]
   if (targets.length > 1) {
-    const items = [
-      { label: '$(copilot) Copilot Chat', description: 'agent mode, with the Model-Maker tools', target: 'copilot' as const },
-      { label: '$(clippy) Copy the request', description: 'to paste into Claude Code or another assistant', target: 'copy' as const },
-    ]
+    const items = TARGET_ITEMS.filter((i) => targets.includes(i.target))
     target = (await vscode.window.showQuickPick(items, { title: 'Ask which assistant?' }))?.target
   }
   if (target === 'copilot') {
-    // Opens the chat with the request filled in, in agent mode, so it can
-    // use the tools. Every edit it makes still asks first.
+    // Opens the chat in agent mode, so it can use the tools, and sends the
+    // request. Every edit it makes still asks first.
     await vscode.commands.executeCommand('workbench.action.chat.open', { query: text, mode: 'agent' })
+  } else if (target === 'claude') {
+    await vscode.env.clipboard.writeText(text)
+    await vscode.commands.executeCommand(CLAUDE_CODE_OPEN_COMMAND, undefined, text)
+    const setup = setupCommandFor('vscode')
+    const choice = await vscode.window.showInformationMessage(
+      'The request is in a new Claude Code chat (and on the clipboard): review it and press Enter. ' +
+        `First time? ${setup.label} gives it the Model-Maker tools.`,
+      setup.label,
+    )
+    if (choice === setup.label) await vscode.commands.executeCommand(setup.command)
   } else if (target === 'copy') {
-    await copyForAssistant(text, commands)
+    await copyForAssistant(text, editor)
   }
 }
 
-async function copyForAssistant(text: string, commands: string[]) {
+async function copyForAssistant(text: string, editor: McpClient | 'vscode') {
   await vscode.env.clipboard.writeText(text)
-  const editor = editorKind(vscode.env.appName)
-  const claudeOpen = editor === 'vscode' ? CLAUDE_CODE_OPEN_COMMANDS.find((c) => commands.includes(c)) : undefined
   const setup = setupCommandFor(editor)
-  const actions = [...(claudeOpen ? ['Open Claude Code'] : []), setup.label]
   const choice = await vscode.window.showInformationMessage(
     "Request copied. Paste it into your assistant's chat (Claude Code, Cursor, Windsurf, ...): it does this with the Model-Maker tools. " +
       `First time? ${setup.label} gives it those tools.`,
-    ...actions,
+    setup.label,
   )
-  if (choice === 'Open Claude Code' && claudeOpen) await vscode.commands.executeCommand(claudeOpen)
-  else if (choice === setup.label) await vscode.commands.executeCommand(setup.command)
+  if (choice === setup.label) await vscode.commands.executeCommand(setup.command)
 }

@@ -10,9 +10,11 @@ test('the prompt names the project, so the assistant picks the right canvas', ()
   assert.ok(text.includes('/work/pd'))
 })
 
-test('offers Copilot Chat only when it is there, and always the clipboard', () => {
-  assert.deepEqual(handOffTargets(true), ['copilot', 'copy'])
-  assert.deepEqual(handOffTargets(false), ['copy'])
+test('offers Copilot Chat and Claude Code only when they are there, and always the clipboard', () => {
+  assert.deepEqual(handOffTargets(true, true), ['copilot', 'claude', 'copy'])
+  assert.deepEqual(handOffTargets(true, false), ['copilot', 'copy'])
+  assert.deepEqual(handOffTargets(false, true), ['claude', 'copy'])
+  assert.deepEqual(handOffTargets(false, false), ['copy'])
 })
 
 test("offers the setup command for this editor's assistant", () => {

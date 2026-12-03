@@ -8,8 +8,8 @@ it runs (see vscode-extension-plan.md §8.2).
 - **The canvas's AI buttons work without an API key.** With no LLM the
   canvas can call (no Copilot, no key, no `claude` CLI), Create, Edit and
   Fix with AI, Draft and Suggest fix become **Ask the assistant**: the
-  request goes to Copilot Chat (agent mode), or is copied for Claude Code,
-  Cursor or Windsurf, which do it with the Model-Maker tools and their own
+  request goes to Copilot Chat (agent mode) or a new Claude Code chat, or
+  is copied for Cursor or Windsurf, which do it with the Model-Maker tools and their own
   model.
 
 ## 0.3.7
