@@ -3,7 +3,7 @@
 The extension's version follows the `quantology-modelmaker` Python package
 it runs (see vscode-extension-plan.md §8.2).
 
-## Unreleased
+## 0.3.8
 
 - **The canvas's AI buttons work without an API key.** With no LLM the
   canvas can call (no Copilot, no key, no `claude` CLI), Create, Edit and
@@ -11,6 +11,32 @@ it runs (see vscode-extension-plan.md §8.2).
   request goes to Copilot Chat (agent mode) or a new Claude Code chat, or
   is copied for Cursor or Windsurf, which do it with the Model-Maker tools and their own
   model.
+- **A warning before a run that won't fit in memory.** Run all, Run, Run
+  to here and the streaming run estimate the size of each source they
+  would load whole. If one is over the memory limit, a dialog offers
+  **Run all (streaming)** instead, when that would avoid loading it.
+- **The memory limit works on macOS.** Free memory was unreadable there,
+  so the limit was silently off.
+- **Assistants can run streaming and wait for runs.** The `run` tool takes
+  `streaming: true`, queues behind a run already in progress, and a new
+  `wait_for_run` tool waits for one started on the canvas.
+- **Outdated library blocks are flagged.** A placed block whose library
+  file has changed is marked in the graph, in `check_block_file` and after
+  a run, and the new `update_block` tool previews and applies the update.
+- **Train/test split keeps each ID on one side** (`group_col`), so a
+  panel's loan never lands in both train and test.
+- **Stage CSV as Parquet stages files in parallel** (`workers`) and picks
+  columns of a header-less file by position (`2:loan_id`).
+- **Streaming runs clear stale errors.** A block that ran fused in a
+  successful streaming run is no longer left red from an earlier attempt,
+  and long errors on a node are clamped to three lines.
+- **Fewer false leakage warnings.** The stratify hint appears only on
+  random splits, and a very strong feature (IV ≥ 0.5) is no longer called
+  "usually leakage": the hint asks to confirm it's known at the snapshot
+  date.
+- **Requires polars 1.40.0 or newer.** Filter, Derive columns and Apply
+  exclusions now reject a malformed SQL expression instead of misreading
+  it.
 
 ## 0.3.7
 
