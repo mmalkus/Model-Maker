@@ -91,6 +91,38 @@ The extension needs:
    5. If Copilot is signed in, ask agent mode to "describe this pipeline"
       (it should call `#mmGraph`).
 
+## v0.3.8 release notes
+
+Published as a pre-release (the extension's pre-release channel; PyPI gets
+it as usual), to test before these changes ship as stable in 0.4.0.
+
+> **Model-Maker 0.3.8**
+>
+> **Upgrading:** requires polars 1.40.0 or newer. Filter, Derive columns
+> and Apply exclusions now reject a malformed SQL expression (`a > 1 xyz`)
+> with "can't read the expression" instead of misreading it.
+>
+> **The canvas's AI buttons work without an API key.** With no LLM set up,
+> Create, Edit and Fix with AI become **Ask the assistant** and hand the
+> request to Copilot Chat or Claude Code, or copy it for Cursor or Windsurf.
+>
+> **Memory.** A run warns before it loads a source too big for memory and
+> offers a streaming run instead. The memory limit now works on macOS,
+> where it was silently off.
+>
+> **Assistants** can start a streaming run (`run` with `streaming: true`),
+> wait for a run in progress (`wait_for_run`), and update a placed library
+> block whose file changed (`update_block`); outdated blocks are flagged.
+>
+> **Blocks.** Train/test split takes a `group_col`, so one ID never lands
+> on both sides. Stage CSV as Parquet stages files in parallel and picks a
+> header-less file's columns by position (`2:loan_id`). A block that ran
+> fused in a successful streaming run no longer stays red from an earlier
+> error.
+>
+> **Hints.** The stratify hint shows only on random splits, and a very
+> strong feature (IV ≥ 0.5) is no longer called "usually leakage".
+
 ## v0.3.7 release notes
 
 > **Model-Maker 0.3.7**
