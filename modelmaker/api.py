@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import sys
+from time import monotonic
 import types
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -1304,6 +1305,32 @@ def _capable_providers() -> list[str]:
     return capable
 
 
+# The relay's answer to "any Copilot models?", for a few seconds: the
+# library tab asks for the settings every couple of seconds.
+_COPILOT_MODELS_TTL = 5.0
+_copilot_models_seen: dict[str, tuple[float, bool | None]] = {}
+
+
+def _copilot_has_models() -> bool | None:
+    """Whether the extension's Copilot relay offers any models right now --
+    it asks vscode.lm each time, so this follows Copilot loading late or
+    the user signing in. None when the relay can't be asked (no relay, or
+    it didn't answer): unknown, so not reported as a problem."""
+    relay = _copilot_provider.relay()
+    if relay is None:
+        return None
+    now = monotonic()
+    seen = _copilot_models_seen.get(relay[0])
+    if seen and now - seen[0] < _COPILOT_MODELS_TTL:
+        return seen[1]
+    try:
+        found: bool | None = bool(_copilot_provider.relay_models(*relay, timeout=2))
+    except RuntimeError:
+        found = None
+    _copilot_models_seen[relay[0]] = (now, found)
+    return found
+
+
 def _provider_problem(name: str) -> str | None:
     """Why `name` can't take a call right now, or None when it looks ready.
     A cheap, local check -- no network: a provider whose server is up but
@@ -1315,10 +1342,8 @@ def _provider_problem(name: str) -> str | None:
         return f"the {name} provider isn't available -- install its extra"
     if kind == "copilot" and _copilot_provider.relay() is None:
         return "GitHub Copilot is only reachable inside VS Code, through the extension"
-    # The extension starts the relay whenever llm.useCopilot is on, also in
-    # editors without Copilot or before it's signed in; it says which here.
-    if kind == "copilot" and os.environ.get("MODELMAKER_COPILOT_AVAILABLE") == "0":
-        return "GitHub Copilot isn't signed in in this editor (sign in, then restart the backend)"
+    if kind == "copilot" and _copilot_has_models() is False:
+        return "GitHub Copilot has no models in this editor -- sign in to Copilot"
     if kind == "claude_cli" and shutil.which("claude") is None:
         return "the Claude Code CLI (claude) isn't on PATH"
     if kind in _API_KEY_ENV_VARS and not ws.resolve_api_key(name):

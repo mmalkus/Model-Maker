@@ -358,15 +358,34 @@ def test_active_problem_reports_copilot_outside_vscode(client, monkeypatch):
     assert "Copilot" in body["active_problem"]
 
 
-def test_active_problem_reports_copilot_not_signed_in(client, monkeypatch):
-    # The relay is up (the extension always starts it) but found no models.
+def test_active_problem_follows_the_copilot_relays_models(client, monkeypatch):
+    # The extension starts the relay even before Copilot is signed in: the
+    # relay's model list, asked when the settings are read, decides.
     monkeypatch.setenv("MODELMAKER_COPILOT_BASE_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("MODELMAKER_COPILOT_TOKEN", "relay-token")
-    monkeypatch.setenv("MODELMAKER_COPILOT_AVAILABLE", "0")
+    monkeypatch.setattr(api_module, "_copilot_models_seen", {})
+    models: list[dict] = []
+    monkeypatch.setattr(api_module._copilot_provider, "relay_models", lambda *a, **k: models)
     body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
-    assert "signed in" in body["active_problem"]
-    monkeypatch.setenv("MODELMAKER_COPILOT_AVAILABLE", "1")
+    assert "sign in to Copilot" in body["active_problem"]
+
+    # Signed in a moment later: picked up once the short cache runs out.
+    models.append({"id": "gpt-x"})
+    monkeypatch.setattr(api_module, "_copilot_models_seen", {})
     assert client.get("/api/llm/settings").json()["active_problem"] is None
+
+
+def test_active_problem_is_none_when_the_copilot_relay_cant_be_asked(client, monkeypatch):
+    monkeypatch.setenv("MODELMAKER_COPILOT_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("MODELMAKER_COPILOT_TOKEN", "relay-token")
+    monkeypatch.setattr(api_module, "_copilot_models_seen", {})
+
+    def unreachable(*a, **k):
+        raise RuntimeError("could not reach the Copilot relay")
+
+    monkeypatch.setattr(api_module._copilot_provider, "relay_models", unreachable)
+    body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
+    assert body["active_problem"] is None
 
 
 def test_provider_problem_follows_a_named_connections_kind(client, monkeypatch):

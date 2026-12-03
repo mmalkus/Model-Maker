@@ -25,13 +25,13 @@ def relay() -> tuple[str, str] | None:
     return base_url.rstrip("/"), token
 
 
-def relay_models(base_url: str, token: str) -> list[dict[str, Any]]:
+def relay_models(base_url: str, token: str, timeout: float = 10) -> list[dict[str, Any]]:
     """The relay's /models entries -- {"id", "name", "max_input_tokens"} --
     in VS Code's preference order (unlike the openai provider's list_models,
     which sorts), so the first is a sensible default."""
     request = urllib.request.Request(f"{base_url}/models", headers={"Authorization": f"Bearer {token}"})
     try:
-        with urllib.request.urlopen(request, timeout=10) as resp:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
             return list(json.load(resp).get("data") or [])
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")[:300]
