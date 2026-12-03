@@ -26,19 +26,26 @@ export function LibraryPage() {
     api.graph().then(setGraph).catch(() => {})
   }, [])
 
-  useEffect(() => {
-    loadGraph()
+  const loadLlmSettings = useCallback(() => {
     api
       .llmSettings()
       .then(setLlmSettings)
       .catch(() => setLlmSettings(null))
-    // The canvas edits the same graph: keep what this page shows of it
-    // (where a block is placed, Fix with AI's block) current.
+  }, [])
+
+  useEffect(() => {
+    loadGraph()
+    loadLlmSettings()
+    // The canvas edits the same graph and LLM settings: keep what this page
+    // shows of them (where a block is placed, Fix with AI's block, whether
+    // the AI buttons hand off to the assistant) current.
     const id = setInterval(() => {
-      if (!document.hidden) loadGraph()
+      if (document.hidden) return
+      loadGraph()
+      loadLlmSettings()
     }, GRAPH_POLL_MS)
     return () => clearInterval(id)
-  }, [loadGraph])
+  }, [loadGraph, loadLlmSettings])
 
   // Opened again from the canvas on another view (e.g. Fix with AI).
   useEffect(

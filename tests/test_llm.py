@@ -358,6 +358,32 @@ def test_active_problem_reports_copilot_outside_vscode(client, monkeypatch):
     assert "Copilot" in body["active_problem"]
 
 
+def test_active_problem_reports_copilot_not_signed_in(client, monkeypatch):
+    # The relay is up (the extension always starts it) but found no models.
+    monkeypatch.setenv("MODELMAKER_COPILOT_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("MODELMAKER_COPILOT_TOKEN", "relay-token")
+    monkeypatch.setenv("MODELMAKER_COPILOT_AVAILABLE", "0")
+    body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
+    assert "signed in" in body["active_problem"]
+    monkeypatch.setenv("MODELMAKER_COPILOT_AVAILABLE", "1")
+    assert client.get("/api/llm/settings").json()["active_problem"] is None
+
+
+def test_provider_problem_follows_a_named_connections_kind(client, monkeypatch):
+    # A named connection (e.g. for the AI builder) is checked as its kind.
+    for var in ("OPENAI_API_KEY", "MODELMAKER_OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    client.put("/api/llm/settings", json={"settings": {"openrouter": {"kind": "openai"}}})
+    assert "no API key is set for openrouter" in api_module._provider_problem("openrouter")
+    client.put("/api/llm/settings", json={"settings": {"openrouter": {"kind": "openai", "api_key": "sk-x"}}})
+    assert api_module._provider_problem("openrouter") is None
+
+
+def test_provider_problem_reports_an_unregistered_kind(client):
+    client.put("/api/llm/settings", json={"settings": {"mystery": {"kind": "no_such_kind"}}})
+    assert "install its extra" in api_module._provider_problem("mystery")
+
+
 def test_active_problem_reports_claude_cli_missing_from_path(client, monkeypatch):
     monkeypatch.setattr(api_module.shutil, "which", lambda name: None)
     body = client.put("/api/llm/settings", json={"active_provider": "claude_cli"}).json()

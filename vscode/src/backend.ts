@@ -216,6 +216,9 @@ export class BackendManager implements vscode.Disposable {
         .then(() => vscode.lm.selectChatModels({ vendor: 'copilot' }))
         .then((m) => m.length > 0, () => false)
       if (hasCopilot && !env.MODELMAKER_LLM_PROVIDER) env.MODELMAKER_LLM_PROVIDER = 'copilot'
+      // So a canvas set to copilot here hands its AI buttons to the chat
+      // assistant (active_problem) instead of failing at the relay.
+      env.MODELMAKER_COPILOT_AVAILABLE = hasCopilot ? '1' : '0'
     }
     Object.assign(env, config.get<Record<string, string>>('backend.extraEnv', {}))
 

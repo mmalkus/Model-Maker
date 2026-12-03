@@ -981,7 +981,11 @@ function CreateWithAI({
 
   // No LLM for the canvas to call: the same request, as a prompt for the
   // editor's chat assistant, which writes and checks the block itself.
+  // Fix with AI whose block isn't in the graph (not loaded yet, or deleted
+  // since) can't hand off: it would otherwise become "create a new block".
+  const fixMissing = !!start.fixBlock && !graph?.blocks[start.fixBlock]
   const handOffToAssistant = () => {
+    if (fixMissing) return
     const fixing = start.fixBlock ? graph?.blocks[start.fixBlock] : undefined
     const info = fixing?.definition_info
     askAssistant(
@@ -1066,9 +1070,12 @@ function CreateWithAI({
         )}
         {handOff ? (
           <>
-            <button className="brand-primary" disabled={!instruction.trim() && !fixBlock} onClick={handOffToAssistant}>
+            <button className="brand-primary" disabled={fixMissing || (!instruction.trim() && !fixBlock)} onClick={handOffToAssistant}>
               ✦ Ask the assistant
             </button>
+            {fixMissing && graph && (
+              <div style={{ ...muted, fontSize: 11 }}>The block to fix is no longer on the canvas.</div>
+            )}
             <div style={{ ...muted, fontSize: 11 }}>
               No AI provider is set up for the canvas ({handOff}), so this goes to your editor&apos;s chat assistant -- Copilot Chat, Claude Code,
               Cursor or Windsurf -- which writes and checks the block with the Model-Maker tools. Or set up a provider in Settings.

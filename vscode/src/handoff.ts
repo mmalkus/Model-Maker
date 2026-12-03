@@ -67,7 +67,9 @@ export async function askAssistant(prompt: string, projectFolder: string): Promi
   }
   if (target === 'copilot') {
     // Opens the chat in agent mode, so it can use the tools, and sends the
-    // request. Every edit it makes still asks first.
+    // request. Every edit it makes still asks first. Also copied, in case a
+    // VS Code version opens it in ask mode, without the tools.
+    await vscode.env.clipboard.writeText(text)
     await vscode.commands.executeCommand('workbench.action.chat.open', { query: text, mode: 'agent' })
   } else if (target === 'claude') {
     await vscode.env.clipboard.writeText(text)
