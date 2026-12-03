@@ -254,6 +254,10 @@ def test_assistant_block_catalogue(demo_client):
     doc = demo_client.get("/api/assistant/block_types/train_test_split").json()
     assert "params" in doc or "parameters" in doc
     assert demo_client.get("/api/assistant/block_types/no_such_block").status_code == 404
+    # The chat tools may place data sources (the user confirms each edit), so
+    # the AI build's "can't add this" note must not reach them.
+    staged = demo_client.get("/api/assistant/block_types/stage_csv_parquet").json()
+    assert "agent_can_add" not in staged and "why_not" not in staged
 
 
 def test_assistant_output_is_schema_not_rows(demo_client):
@@ -391,6 +395,9 @@ def test_block_guide_and_check_for_an_assistant_writing_files(demo_client, block
     # A library data source is listed and placeable from the chat tools.
     sources = c.get("/api/assistant/block_types", params={"tag": "data_sources"}).json()["blocks"]
     assert {"category": "monthly_panel", "summary": "Reads the monthly loan panel lazily, only the columns needed.", "library": "loans.py"} in sources
+    described = c.get("/api/assistant/block_types/monthly_panel")
+    assert described.status_code == 200, described.text
+    assert "path" in {p["name"] for p in described.json()["params"]}
     csv = tmp_path / "panel.csv"
     csv.write_text("loan_id,period,dpd,extra\n1,202001,0,a\n")
     placed = c.post("/api/assistant/blocks", json={"category": "monthly_panel", "params": {"path": str(csv)}})

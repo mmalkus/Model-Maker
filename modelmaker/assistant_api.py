@@ -270,10 +270,20 @@ def add_lane(req: NewLane) -> dict[str, Any]:
 
 @router.get("/block_types/{category}")
 def block_type(category: str) -> dict[str, Any]:
-    try:
-        return catalogue.describe_block_type(category, True)
-    except KeyError as e:
-        raise HTTPException(404, str(e.args[0]))
+    """One block's documentation. The chat assistant may place input and
+    output blocks (the user confirms each edit), so the AI build's "can't
+    add this" note is left out -- an assistant reads it as its own rule and
+    hands the step back to the user. Library data sources are described too."""
+    catalogue.ensure_blocks_registered()
+    spec = catalogue.lookup(category, True)
+    if spec is None:
+        spec = next((d for _, d in _library_inputs() if d.id == category), None)
+    if spec is None:
+        raise HTTPException(404, f"unknown block category {category!r}")
+    entry = catalogue.catalogue_entry(spec, detail=True)
+    entry.pop("agent_can_add", None)
+    entry.pop("why_not", None)
+    return entry
 
 
 @router.get("/output")
