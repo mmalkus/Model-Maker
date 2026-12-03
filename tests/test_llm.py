@@ -369,9 +369,13 @@ def test_active_problem_follows_the_copilot_relays_models(client, monkeypatch):
     body = client.put("/api/llm/settings", json={"active_provider": "copilot"}).json()
     assert "sign in to Copilot" in body["active_problem"]
 
-    # Signed in a moment later: picked up once the short cache runs out.
+    # Signed in a moment later: within the cache the old answer stands,
+    # after it the relay is asked again.
     models.append({"id": "gpt-x"})
-    monkeypatch.setattr(api_module, "_copilot_models_seen", {})
+    now = api_module.monotonic()
+    monkeypatch.setattr(api_module, "monotonic", lambda: now + api_module._COPILOT_MODELS_TTL - 1)
+    assert "sign in to Copilot" in client.get("/api/llm/settings").json()["active_problem"]
+    monkeypatch.setattr(api_module, "monotonic", lambda: now + api_module._COPILOT_MODELS_TTL + 1)
     assert client.get("/api/llm/settings").json()["active_problem"] is None
 
 

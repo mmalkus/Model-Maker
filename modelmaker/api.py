@@ -1333,8 +1333,11 @@ def _copilot_has_models() -> bool | None:
 
 def _provider_problem(name: str) -> str | None:
     """Why `name` can't take a call right now, or None when it looks ready.
-    A cheap, local check -- no network: a provider whose server is up but
-    whose model is missing still reads as ready. The VS Code canvas uses it
+    A cheap check that doesn't call the provider itself: a provider whose
+    server is up but whose model is missing still reads as ready. For
+    copilot it asks the extension's relay on localhost for its models (up
+    to 2 s, cached 5 s), so call it for one provider, not in a loop over
+    all of them. The VS Code canvas uses it
     to hand an AI button over to the chat assistant instead of failing."""
     ws = current_workspace()
     kind = ws.kind_of(name)
