@@ -148,7 +148,9 @@ suite('Model-Maker canvas', () => {
     await vscode.window.showTextDocument(file, { selection: new vscode.Range(3, 0, 3, 0) })
     await new Promise((r) => setTimeout(r, 1000))
     await vscode.commands.executeCommand('workbench.action.closeAllEditors')
-    await vscode.window.showTextDocument(file)
+    // At the top: VS Code may restore the cursor on line 4, which counts as
+    // opening at a location (and keeps it text) -- not what this checks.
+    await vscode.window.showTextDocument(file, { selection: new vscode.Range(0, 0, 0, 0) })
     await until(async () => (tabsFor(file).some(isCanvas) ? true : undefined), 30_000, 'the canvas, after text was opened beside it')
 
     // A diff of the project stays a diff.
