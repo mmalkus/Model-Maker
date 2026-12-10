@@ -30,7 +30,8 @@ GitHub Copilot can be the AI that drafts blocks and runs AI model builds.
   canvas, while unrelated `model.json` files open as text. You can also
   run **Model-Maker: Open Project…**. When a workspace contains a project,
   the extension offers to open it. To see a project's JSON, use **Reopen
-  Editor With… → Text Editor** (it stays text for the session), or turn
+  Editor With… → Text Editor** (it stays text until you open its canvas
+  again), or turn
   off `modelmaker.openProjectsInCanvas`.
 - **Start a project:** run **Model-Maker: New Project…**.
 - **Try the demo:** run `modelmaker-demo .` in a terminal, then open

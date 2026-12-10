@@ -222,7 +222,7 @@
         "modelmaker.openProjectsInCanvas": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Open a Model-Maker project's `model.json` in the canvas rather than as text. Only files Model-Maker wrote are affected: other `model.json` files open as text. To see a project's JSON, use **Reopen Editor With… > Text Editor**; it then stays text for the session."
+          "markdownDescription": "Open a Model-Maker project's `model.json` in the canvas rather than as text. Only files Model-Maker wrote are affected: other `model.json` files open as text. To see a project's JSON, use **Reopen Editor With… > Text Editor**: it then stays text until you open its canvas again (**Model-Maker: Open in Model-Maker Canvas**) or reload the window."
         },
         "modelmaker.mcp.discovery": {
           "type": "boolean",

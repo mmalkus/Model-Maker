@@ -24,6 +24,10 @@ export function isProjectJson(text: string): boolean {
   }
 }
 const SETTING = 'openProjectsInCanvas'
+// Reopen With closes the canvas about 10 ms after the text tab opens;
+// a person closing it after opening the JSON beside it takes far longer.
+const REOPEN_WITH_MS = 300
+const CANVAS_TAB_TIMEOUT_MS = 10_000
 
 /** What decides whether a text editor on a model.json moves to the canvas. */
 export type OpenFacts = {
@@ -61,19 +65,35 @@ export function associated(associations: Record<string, string>, fileName: strin
 
 export function registerAutoOpen(context: vscode.ExtensionContext, log: vscode.OutputChannel) {
   const choseText = new Set<string>()
+  // Text tabs that opened beside their file's canvas, until the canvas closes.
+  const besideCanvas = new Map<string, { group: vscode.TabGroup; at: number }>()
   const isCanvas = (t: vscode.Tab, key: string) => t.input instanceof vscode.TabInputCustom && t.input.viewType === VIEW_TYPE && t.input.uri.toString() === key
   const canvasOpen = (key: string) => vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => isCanvas(t, key)))
+  const projectText = (t: vscode.Tab) => t.input instanceof vscode.TabInputText && path.basename(t.input.uri.path) === PROJECT_FILE
 
   context.subscriptions.push(
     // "Reopen Editor With… > Text Editor" opens the text tab while the
-    // canvas is still open in the same group, then closes the canvas.
-    // Closing the canvas and opening the file again doesn't: that one goes
-    // back to the canvas.
+    // canvas is still open in the same group, then closes the canvas at
+    // once. A search hit or a definition opened beside the canvas leaves it
+    // open, and closing the canvas, then opening the file, goes back to the
+    // canvas. Opening the canvas again undoes the choice.
     vscode.window.tabGroups.onDidChangeTabs((e) => {
       for (const tab of e.opened) {
-        if (!(tab.input instanceof vscode.TabInputText) || path.basename(tab.input.uri.path) !== PROJECT_FILE) continue
+        if (tab.input instanceof vscode.TabInputCustom && tab.input.viewType === VIEW_TYPE) {
+          choseText.delete(tab.input.uri.toString())
+        } else if (projectText(tab)) {
+          const key = (tab.input as vscode.TabInputText).uri.toString()
+          if (tab.group.tabs.some((t) => isCanvas(t, key))) besideCanvas.set(key, { group: tab.group, at: Date.now() })
+        }
+      }
+      for (const tab of e.closed) {
+        if (!(tab.input instanceof vscode.TabInputCustom) || tab.input.viewType !== VIEW_TYPE) continue
         const key = tab.input.uri.toString()
-        if (tab.group.tabs.some((t) => isCanvas(t, key))) choseText.add(key)
+        const beside = besideCanvas.get(key)
+        besideCanvas.delete(key)
+        // Reopen With leaves the text tab open; Close All closes it first.
+        const textStays = tab.group.tabs.some((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === key)
+        if (beside && beside.group.viewColumn === tab.group.viewColumn && textStays && Date.now() - beside.at < REOPEN_WITH_MS) choseText.add(key)
       }
     }),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
@@ -87,8 +107,13 @@ export function registerAutoOpen(context: vscode.ExtensionContext, log: vscode.O
     const doc = editor.document
     const uri = doc.uri
     const key = uri.toString()
-    // Only files on disk in this window: not git:, diff or untitled views.
+    // A file on disk, or one in a workspace folder (a remote's files):
+    // not git: or untitled documents.
     if (uri.scheme !== 'file' && !vscode.workspace.getWorkspaceFolder(uri)) return
+    // Only a plain text editor in front: not a side of a diff or a merge
+    // editor, which are text editors on the same file too.
+    const textTab = vscode.window.tabGroups.activeTabGroup.activeTab
+    if (!(textTab?.input instanceof vscode.TabInputText) || textTab.input.uri.toString() !== key) return
     const sel = editor.selection
     const facts: OpenFacts = {
       enabled: vscode.workspace.getConfiguration('modelmaker', uri).get<boolean>(SETTING, true),
@@ -103,14 +128,32 @@ export function registerAutoOpen(context: vscode.ExtensionContext, log: vscode.O
     if (!shouldOpenInCanvas(facts)) return
     // Still the one in front? The user may have moved on.
     if (vscode.window.activeTextEditor?.document.uri.toString() !== key) return
-    const textTab = vscode.window.tabGroups.activeTabGroup.tabs.find((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === key)
-    try {
-      // Never a preview tab: replacing a preview closes the canvas before
-      // the text opens, and Reopen With would no longer look like one.
-      await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE, { viewColumn: editor.viewColumn, preview: false })
-      if (textTab && !textTab.isDirty) await vscode.window.tabGroups.close(textTab, true)
-    } catch (e) {
-      log.appendLine(`Couldn't open ${uri.fsPath} in the canvas: ${e instanceof Error ? e.message : e}`)
-    }
+    // Never a preview tab: replacing a preview closes the canvas before
+    // the text opens, and Reopen With would no longer look like one. The
+    // command returns only once the backend is up (seconds), so the text tab
+    // goes as soon as the canvas tab is there.
+    const column = textTab.group.viewColumn
+    const canvasShown = waitForTab((t) => t.group.viewColumn === column && isCanvas(t, key), CANVAS_TAB_TIMEOUT_MS)
+    const opened = Promise.resolve(vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE, { viewColumn: editor.viewColumn, preview: false }))
+    opened.catch((e) => log.appendLine(`Couldn't open ${uri.fsPath} in the canvas: ${e instanceof Error ? e.message : e}`))
+    if (!(await canvasShown)) return
+    const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === column)
+    const text = group?.tabs.find((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === key)
+    if (text && !text.isDirty) await vscode.window.tabGroups.close(text, true)
   }
+}
+
+/** Resolves true once a tab matching `match` is open, false after `ms`. */
+function waitForTab(match: (t: vscode.Tab) => boolean, ms: number): Promise<boolean> {
+  const present = () => vscode.window.tabGroups.all.some((g) => g.tabs.some(match))
+  if (present()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const done = (found: boolean) => {
+      clearTimeout(timer)
+      sub.dispose()
+      resolve(found)
+    }
+    const sub = vscode.window.tabGroups.onDidChangeTabs(() => present() && done(true))
+    const timer = setTimeout(() => done(false), ms)
+  })
 }

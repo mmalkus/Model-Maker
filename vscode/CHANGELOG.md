@@ -8,8 +8,8 @@ it runs (see vscode-extension-plan.md §8.2).
 - **A project's `model.json` opens in the canvas.** Opening it from the
   Explorer, Quick Open or the command line no longer shows the JSON:
   Model-Maker's own `model.json` files go to the canvas, and other
-  `model.json` files still open as text. **Reopen Editor With… → Text
-  Editor** keeps the JSON for the session, and
+  `model.json` files still open as text. Diffs stay diffs. **Reopen Editor With… →
+  Text Editor** keeps the JSON until the canvas is opened again, and
   `modelmaker.openProjectsInCanvas` turns it off.
 - **The "open the canvas?" offer finds real projects.** It looked for the
   project marker only in a file's first 4 KB, where a project with a few
