@@ -91,6 +91,31 @@ The extension needs:
    5. If Copilot is signed in, ask agent mode to "describe this pipeline"
       (it should call `#mmGraph`).
 
+## v0.3.9 release notes
+
+Published as a pre-release, like 0.3.8, to test before these changes ship
+as stable in 0.4.0.
+
+> **Model-Maker 0.3.9**
+>
+> **VS Code: a project's `model.json` opens in the canvas.** Model-Maker's
+> own `model.json` files open in the canvas; other `model.json` files and
+> diffs stay text. **Reopen Editor With… → Text Editor** keeps the JSON
+> until the canvas is opened again, and `modelmaker.openProjectsInCanvas`
+> turns it off. The "open the canvas?" offer now finds real projects.
+>
+> **VS Code: less memory with several projects open.**
+> `modelmaker.backend.warmWorkers` sets how many spare worker processes
+> each project's backend keeps started (default 2).
+>
+> **Streaming runs.** A block that ran inside a streaming run's fused
+> query counts as run: Compile accepts it, an AI build no longer re-reads
+> such a source into memory, and the canvas shows it with a dashed green
+> border.
+>
+> **Assistants** can place data-source blocks (you confirm each edit) and
+> describe library data-source blocks.
+
 ## v0.3.8 release notes
 
 Published as a pre-release (the extension's pre-release channel; PyPI gets
