@@ -106,4 +106,46 @@ suite('Model-Maker canvas', () => {
     await vscode.commands.executeCommand('modelmaker.openLibrary')
     assert.equal(libraryTabs().length, 1)
   })
+
+  test("a project's model.json opened as text moves to the canvas; other model.json files stay text", async () => {
+    await activate()
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    const file = vscode.Uri.file(path.join(folder(), 'model.json'))
+    const tabsFor = (uri: vscode.Uri) => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => (t.input as { uri?: vscode.Uri })?.uri?.toString() === uri.toString())
+    const isCanvas = (t: vscode.Tab) => t.input instanceof vscode.TabInputCustom && t.input.viewType === 'modelmaker.model'
+
+    await vscode.window.showTextDocument(file)
+    await until(async () => {
+      const tabs = tabsFor(file)
+      return tabs.length === 1 && isCanvas(tabs[0]) ? true : undefined
+    }, 10_000, 'the text editor to be replaced by the canvas')
+
+    // Closed, then opened again straight away: the canvas again.
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    await vscode.window.showTextDocument(file)
+    await until(async () => {
+      const tabs = tabsFor(file)
+      return tabs.length === 1 && isCanvas(tabs[0]) ? true : undefined
+    }, 10_000, 'the canvas, on opening the file again')
+
+    // "Reopen Editor With > Text Editor": the JSON stays, now and on later opens.
+    await vscode.commands.executeCommand('workbench.action.reopenTextEditor')
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.ok(tabsFor(file).length === 1 && tabsFor(file)[0].input instanceof vscode.TabInputText, 'Reopen With > Text Editor should stay text')
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    await vscode.window.showTextDocument(file)
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.ok(tabsFor(file).every((t) => t.input instanceof vscode.TabInputText), 'text chosen this session should stay text')
+
+    const other = vscode.Uri.file(path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'unrelated', 'model.json'))
+    await vscode.workspace.fs.writeFile(other, Buffer.from('{"layers": [64, 32]}\n'))
+    try {
+      await vscode.window.showTextDocument(other)
+      await new Promise((r) => setTimeout(r, 1500))
+      assert.ok(tabsFor(other).length === 1 && tabsFor(other)[0].input instanceof vscode.TabInputText)
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+      await vscode.workspace.fs.delete(vscode.Uri.joinPath(other, '..'), { recursive: true })
+    }
+  })
 })

@@ -217,6 +217,10 @@ export class BackendManager implements vscode.Disposable {
         .then((m) => m.length > 0, () => false)
       if (hasCopilot && !env.MODELMAKER_LLM_PROVIDER) env.MODELMAKER_LLM_PROVIDER = 'copilot'
     }
+    // Spare worker processes each backend keeps started (one per open
+    // project): fewer saves memory, at the cost of a slower first run.
+    const warm = config.get<number | null>('backend.warmWorkers', null)
+    if (typeof warm === 'number' && Number.isFinite(warm)) env.MODELMAKER_WARM_WORKERS = String(Math.max(0, Math.floor(warm)))
     Object.assign(env, config.get<Record<string, string>>('backend.extraEnv', {}))
 
     // Every /api call must carry it (see modelmaker/api.py's _auth_token):

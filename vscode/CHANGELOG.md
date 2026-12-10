@@ -3,6 +3,22 @@
 The extension's version follows the `quantology-modelmaker` Python package
 it runs (see vscode-extension-plan.md §8.2).
 
+## Unreleased
+
+- **A project's `model.json` opens in the canvas.** Opening it from the
+  Explorer, Quick Open or the command line no longer shows the JSON:
+  Model-Maker's own `model.json` files go to the canvas, and other
+  `model.json` files still open as text. **Reopen Editor With… → Text
+  Editor** keeps the JSON for the session, and
+  `modelmaker.openProjectsInCanvas` turns it off.
+- **The "open the canvas?" offer finds real projects.** It looked for the
+  project marker only in a file's first 4 KB, where a project with a few
+  blocks doesn't have it, so it rarely appeared.
+- **Less memory with several projects open.** The new
+  `modelmaker.backend.warmWorkers` setting sets how many spare worker
+  processes each project's backend keeps started (default 2). `1` or `0`
+  saves memory, at the cost of a slower first run of each block.
+
 ## 0.3.8
 
 - **The canvas's AI buttons work without an API key.** With no LLM the

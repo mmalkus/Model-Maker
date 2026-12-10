@@ -209,6 +209,21 @@
           },
           "markdownDescription": "Extra environment variables for the backend process, e.g. `{\"ANTHROPIC_API_KEY\": \"…\"}`."
         },
+        "modelmaker.backend.warmWorkers": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0,
+          "maximum": 16,
+          "markdownDescription": "How many spare worker processes each project's backend keeps started, so a block run doesn't wait for one to start. Each open project has its own backend, and each spare holds its own memory: with several projects open, `1` or `0` (start a process per run, slower) saves memory. Empty: the backend's default (2, or `MODELMAKER_WARM_WORKERS`)."
+        },
+        "modelmaker.openProjectsInCanvas": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Open a Model-Maker project's `model.json` in the canvas rather than as text. Only files Model-Maker wrote are affected: other `model.json` files open as text. To see a project's JSON, use **Reopen Editor With… > Text Editor**; it then stays text for the session."
+        },
         "modelmaker.mcp.discovery": {
           "type": "boolean",
           "default": true,
