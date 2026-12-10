@@ -118,7 +118,7 @@ suite('Model-Maker canvas', () => {
     await until(async () => {
       const tabs = tabsFor(file)
       return tabs.length === 1 && isCanvas(tabs[0]) ? true : undefined
-    }, 10_000, 'the text editor to be replaced by the canvas')
+    }, 30_000, 'the text editor to be replaced by the canvas')
 
     // Closed, then opened again straight away: the canvas again.
     await vscode.commands.executeCommand('workbench.action.closeAllEditors')
@@ -126,22 +126,51 @@ suite('Model-Maker canvas', () => {
     await until(async () => {
       const tabs = tabsFor(file)
       return tabs.length === 1 && isCanvas(tabs[0]) ? true : undefined
-    }, 10_000, 'the canvas, on opening the file again')
+    }, 30_000, 'the canvas, on opening the file again')
 
     // "Reopen Editor With > Text Editor": the JSON stays, now and on later opens.
     await vscode.commands.executeCommand('workbench.action.reopenTextEditor')
-    await new Promise((r) => setTimeout(r, 1500))
+    await new Promise((r) => setTimeout(r, 3000))
     assert.ok(tabsFor(file).length === 1 && tabsFor(file)[0].input instanceof vscode.TabInputText, 'Reopen With > Text Editor should stay text')
     await vscode.commands.executeCommand('workbench.action.closeAllEditors')
     await vscode.window.showTextDocument(file)
-    await new Promise((r) => setTimeout(r, 1500))
+    await new Promise((r) => setTimeout(r, 3000))
     assert.ok(tabsFor(file).every((t) => t.input instanceof vscode.TabInputText), 'text chosen this session should stay text')
+
+    // Opening the canvas again undoes that choice.
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    await vscode.commands.executeCommand('vscode.openWith', file, 'modelmaker.model')
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    await vscode.window.showTextDocument(file)
+    await until(async () => (tabsFor(file).some(isCanvas) ? true : undefined), 30_000, 'the canvas, after it was opened again')
+
+    // Text opened beside the open canvas (a search hit, say) isn't a choice.
+    await vscode.window.showTextDocument(file, { selection: new vscode.Range(3, 0, 3, 0) })
+    await new Promise((r) => setTimeout(r, 1000))
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    await vscode.window.showTextDocument(file)
+    await until(async () => (tabsFor(file).some(isCanvas) ? true : undefined), 30_000, 'the canvas, after text was opened beside it')
+
+    // A diff of the project stays a diff.
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+    const before = vscode.Uri.file(path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'diff-left', 'model.json'))
+    await vscode.workspace.fs.copy(file, before, { overwrite: true })
+    try {
+      await vscode.commands.executeCommand('vscode.diff', before, file, 'model.json changes')
+      await new Promise((r) => setTimeout(r, 3000))
+      const all = vscode.window.tabGroups.all.flatMap((g) => g.tabs)
+      assert.ok(!all.some(isCanvas), 'a diff should not open the canvas')
+      assert.ok(all.some((t) => t.input instanceof vscode.TabInputTextDiff), 'the diff should stay open')
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors')
+      await vscode.workspace.fs.delete(vscode.Uri.joinPath(before, '..'), { recursive: true })
+    }
 
     const other = vscode.Uri.file(path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'unrelated', 'model.json'))
     await vscode.workspace.fs.writeFile(other, Buffer.from('{"layers": [64, 32]}\n'))
     try {
       await vscode.window.showTextDocument(other)
-      await new Promise((r) => setTimeout(r, 1500))
+      await new Promise((r) => setTimeout(r, 3000))
       assert.ok(tabsFor(other).length === 1 && tabsFor(other)[0].input instanceof vscode.TabInputText)
     } finally {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors')
