@@ -467,15 +467,15 @@ modelmaker.vsix`).
 - **Publisher name and display name.** This needs the owner's choice
   before phase 6; it can't be changed after publishing.
 - **Unrelated `model.json` files.** These are why the custom editor has
-  `option` priority (§5.1). If that proves too hidden, it could detect a
-  Model-Maker `model.json` by its format marker and switch to default
-  priority for those files only.
+  `option` priority (§5.1). Done: a `model.json` that opens as text and
+  carries the format marker is reopened in the canvas
+  (`vscode/src/autoOpen.ts`, setting `modelmaker.openProjectsInCanvas`).
 - **Copilot policy.** Organisations can disable some models or
   third-party extension access. The relay must degrade cleanly (§5.4),
   and docs should say the other providers still work.
 - **Memory with several projects open.** Each backend prewarms a worker
-  pool. If this bites, add `MODELMAKER_WORKER_PREWARM=0` (opt-in) for
-  extension-started backends.
+  pool. Done: `modelmaker.backend.warmWorkers` sets its size
+  (`MODELMAKER_WARM_WORKERS`; 0 turns prewarming off).
 - **The webview's `portMapping` across remotes.** It's supported, but
   needs testing on Codespaces early in phase 3. The fallback is
   `asExternalUri` plus proxying every request through `postMessage`.

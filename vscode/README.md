@@ -26,10 +26,12 @@ GitHub Copilot can be the AI that drafts blocks and runs AI model builds.
 
 ## Use it
 
-- **Open a project:** right-click a project's `model.json`, choose
-  **Open With… → Model-Maker Canvas**, or click the canvas button in the
-  editor title bar. You can also run **Model-Maker: Open Project…**. When
-  a workspace contains a project, the extension offers to open it.
+- **Open a project:** open its `model.json`: a project's opens in the
+  canvas, while unrelated `model.json` files open as text. You can also
+  run **Model-Maker: Open Project…**. When a workspace contains a project,
+  the extension offers to open it. To see a project's JSON, use **Reopen
+  Editor With… → Text Editor** (it stays text for the session), or turn
+  off `modelmaker.openProjectsInCanvas`.
 - **Start a project:** run **Model-Maker: New Project…**.
 - **Try the demo:** run `modelmaker-demo .` in a terminal, then open
   `projects/demo_pd_model/model.json`.
@@ -203,6 +205,8 @@ Code-compatible editors. Copilot isn't there, so:
 | `modelmaker.packageSpec` | `quantology-modelmaker>=0.3.2` | `installedPackage` only: what gets installed, e.g. `-e /path/to/checkout` |
 | `modelmaker.llm.useCopilot` | `true` | Offer Copilot to the backend and make it the default provider |
 | `modelmaker.backend.extraEnv` | `{}` | Extra environment variables for the backend, e.g. API keys |
+| `modelmaker.backend.warmWorkers` | (empty: 2) | Spare worker processes each project's backend keeps started; `1` or `0` saves memory with several projects open |
+| `modelmaker.openProjectsInCanvas` | `true` | Open a project's `model.json` in the canvas; other `model.json` files stay text |
 | `modelmaker.mcp.discovery` | `true` | Let `modelmaker-mcp` (Claude Code) find the open canvases |
 
 ## License

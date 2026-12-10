@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
+import { isProjectJson, PROJECT_FILE, registerAutoOpen } from './autoOpen'
 import { BackendManager, installPackage } from './backend'
 import { CopilotRelay } from './copilot'
 import { Discovery, DISCOVERY_DIR } from './discovery'
@@ -12,10 +13,6 @@ import { ModelEditorProvider, VIEW_TYPE } from './editor'
 import { onPythonChanged, resolvePython } from './python'
 import { registerTools } from './tools'
 
-const PROJECT_FILE = 'model.json'
-// Present in every model.json Model-Maker writes (modelmaker/project.py),
-// and how this tells one apart from unrelated files of the same name.
-const FORMAT_MARKER = '"modelmaker_version"'
 const HINT_DISMISSED_KEY = 'modelmaker.projectHintDismissed'
 
 /** What activate() returns: for the integration tests, not a public API. */
@@ -33,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const libraries = new LibraryPanels(context, backends, editor, log)
   context.subscriptions.push(libraries)
   registerTools(context, backends, editor, (folder, create) => openProjectFolder(backends, folder, create))
+  registerAutoOpen(context, log)
 
   const command = (id: string, fn: (...args: never[]) => unknown) =>
     context.subscriptions.push(vscode.commands.registerCommand(id, fn))
@@ -125,7 +123,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   // Settings a running backend was started with: offer to restart onto them.
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (e) => {
-      const keys = ['modelmaker.pythonPath', 'modelmaker.python.environment', 'modelmaker.basePython', 'modelmaker.llm.useCopilot', 'modelmaker.backend.extraEnv']
+      const keys = ['modelmaker.pythonPath', 'modelmaker.python.environment', 'modelmaker.basePython', 'modelmaker.llm.useCopilot', 'modelmaker.backend.extraEnv', 'modelmaker.backend.warmWorkers']
       if (!keys.some((k) => e.affectsConfiguration(k))) return
       const choice = await vscode.window.showInformationMessage('Restart the Model-Maker backend to apply the new settings?', 'Restart')
       if (choice) await backends.restart()
@@ -155,15 +153,14 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
 
 async function isModelMakerProject(uri: vscode.Uri): Promise<boolean> {
   try {
-    const head = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8', 0, 4096)
-    return head.includes(FORMAT_MARKER)
+    return isProjectJson(Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8'))
   } catch {
     return false
   }
 }
 
-/** The canvas is an "option" editor for model.json (plenty of unrelated
- * repos have one), so say once per workspace that it's there. */
+/** Say once per workspace that a project's canvas is there: nothing
+ * opens it until a model.json is (see autoOpen.ts). */
 async function offerCanvas(context: vscode.ExtensionContext) {
   if (context.workspaceState.get(HINT_DISMISSED_KEY)) return
   const files = await vscode.workspace.findFiles(`**/${PROJECT_FILE}`, '**/node_modules/**', 20)
