@@ -1540,12 +1540,22 @@ def update_memory_settings(req: MemorySettingsUpdate) -> dict[str, Any]:
         if not -1 <= req.warm_workers <= 16:
             raise HTTPException(400, "warm_workers must be from 0 to 16 (-1: the default)")
         settings.warm_workers = None if req.warm_workers < 0 else req.warm_workers
-    memory_settings.save(settings)
+    try:
+        memory_settings.save(settings)
+    except OSError as e:
+        # These live only in the file (block workers read it), so unsaved
+        # they don't apply: say so rather than pretend.
+        raise HTTPException(
+            503,
+            f"couldn't save the memory settings to {memory_settings.settings_path()}: {e.strerror or e} -- "
+            "MODELMAKER_COLLECT_LIMIT_MB, MODELMAKER_CACHE_MEMORY_MB and MODELMAKER_WARM_WORKERS set them instead",
+        ) from e
     if req.cache_pct is not None:
         from .cache import memory_budget_bytes
 
-        # The open project's cache takes the new budget now.
-        _session().runner.cache.memory_budget = memory_budget_bytes()
+        # The open project's cache takes the new budget now, moving results
+        # out of memory at once when it shrank.
+        _session().runner.cache.set_memory_budget(memory_budget_bytes())
     return _memory_settings_out()
 
 

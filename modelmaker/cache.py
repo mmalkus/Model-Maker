@@ -196,6 +196,13 @@ class CacheStore:
                 self._on_disk.discard(key)
             self._evict()
 
+    def set_memory_budget(self, budget: int | None) -> None:
+        """A new in-memory budget (Settings > Memory), applied now: entries
+        past a smaller one leave memory straight away, not at the next put."""
+        with self._lock:
+            self.memory_budget = budget
+            self._evict()
+
     def _evict(self) -> None:
         """Drop the least recently used entries that are also on disk until
         the in-memory total fits the budget. Never the newest entry (it's

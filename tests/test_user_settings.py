@@ -89,3 +89,67 @@ def test_the_result_cache_has_a_memory_limit_on_windows_too(monkeypatch):
     assert cache.memory_budget_bytes() is None
     monkeypatch.setenv(cache.MEMORY_ENV, "512")
     assert cache.memory_budget_bytes() == 512 * 1024**2
+
+
+def _unwritable(monkeypatch, tmp_path):
+    """A settings path that can't be created: its folder is a file."""
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setenv(user_settings.SETTINGS_FILE_ENV, str(blocker / "settings.json"))
+
+
+def test_ai_settings_still_change_when_the_file_cant_be_written(monkeypatch, tmp_path, caplog):
+    from modelmaker import api as api_module
+
+    monkeypatch.delenv(user_settings.LLM_TIMEOUT_ENV, raising=False)
+    store = LLMSettingsStore.from_file()
+    _unwritable(monkeypatch, tmp_path)
+    store.update("stub", None, None, timeout_seconds=700)  # no exception
+    assert store.active_provider == "stub" and user_settings.llm_timeout(90) == 700
+    assert "couldn't save the AI settings" in caplog.text
+    monkeypatch.setattr(api_module, "_llm_settings", lambda: store)
+    client = TestClient(api_module.app)
+    assert client.put("/api/llm/settings", json={"timeout_seconds": 800}).status_code == 200
+    # Memory settings live only in the file: an error that says so.
+    resp = client.put("/api/memory/settings", json={"total_pct": 60})
+    assert resp.status_code == 503 and "couldn't save the memory settings" in resp.json()["detail"]
+    store.update(None, None, None, timeout_seconds=0)
+
+
+def test_two_sections_saved_at_once_both_land():
+    import threading
+
+    errors: list[BaseException] = []
+
+    def write(section: str) -> None:
+        try:
+            for i in range(40):
+                user_settings.write_section(section, {"i": i})
+        except BaseException as e:  # pragma: no cover - the failure being tested for
+            errors.append(e)
+
+    threads = [threading.Thread(target=write, args=(name,)) for name in ("a", "b", "c")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    data = user_settings.read_all()
+    assert data["a"] == data["b"] == data["c"] == {"i": 39}
+    assert not [p for p in user_settings.settings_path().parent.iterdir() if p.suffix == ".tmp"]
+
+
+def test_a_smaller_cache_budget_frees_memory_at_once(tmp_path):
+    import polars as pl
+
+    from modelmaker.cache import CacheStore
+    from modelmaker.packet import DataFramePacket
+
+    store = CacheStore(cache_dir=tmp_path, memory_budget=None)
+    for key in ("k1", "k2", "k3"):
+        df = pl.DataFrame({"a": range(10_000)})
+        store.set(key, {"out": DataFramePacket(data=df, schema_meta={})})
+    assert len(store._mem) == 3
+    store.set_memory_budget(1)
+    assert list(store._mem) == ["k3"]  # the newest stays; the rest are on disk
+    assert store.get("k1") is not None

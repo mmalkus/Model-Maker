@@ -12,10 +12,15 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
 SETTINGS_FILE_ENV = "MODELMAKER_SETTINGS_FILE"
+# One writer at a time in this process: the API serves requests on a
+# thread pool, and two sections saved at once must not lose either change.
+_WRITE_LOCK = threading.Lock()
 
 
 def settings_path() -> Path:
@@ -38,15 +43,25 @@ def read_section(name: str) -> dict[str, Any]:
 
 def write_section(name: str, values: dict[str, Any]) -> None:
     """Replaces one section, keeping the others. Written to a temporary file
-    and moved into place, so a reader at the same moment sees the old file
-    or the new, never half of one."""
+    of its own and moved into place, so a reader at the same moment sees
+    the old file or the new, never half of one. Raises OSError when the file
+    can't be written (a read-only home folder, say)."""
     path = settings_path()
-    data = read_all()
-    data[name] = values
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    with _WRITE_LOCK:
+        data = read_all()
+        data[name] = values
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(data, indent=2))
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
 
 
 def number(value: Any, low: float, high: float | None = None) -> float | None:
@@ -59,6 +74,16 @@ def number(value: Any, low: float, high: float | None = None) -> float | None:
 
 
 LLM_TIMEOUT_ENV = "MODELMAKER_LLM_TIMEOUT_SECONDS"
+# The app's own AI timeout (LLMSettingsStore.from_file keeps it here), so it
+# holds for this run even when the file couldn't be written. Unset: read
+# the file (a process without the app's store, e.g. a script).
+_UNSET: Any = object()
+_llm_timeout_in_app: Any = _UNSET
+
+
+def set_llm_timeout_in_app(seconds: float | None) -> None:
+    global _llm_timeout_in_app
+    _llm_timeout_in_app = seconds
 
 
 def llm_timeout_override() -> float | None:
@@ -70,6 +95,8 @@ def llm_timeout_override() -> float | None:
             return float(raw)
         except ValueError:
             pass
+    if _llm_timeout_in_app is not _UNSET:
+        return _llm_timeout_in_app
     return number(read_section("llm").get("timeout_seconds"), 1)
 
 

@@ -915,7 +915,7 @@ function AppInner() {
               <button
                 onClick={() => {
                   askedRecoverAt.current = Date.now()
-                  host.post('backendLost')
+                  host.post('backendLost', { manual: true })
                 }}
               >
                 Restart backend

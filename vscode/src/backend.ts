@@ -125,6 +125,20 @@ export class BackendManager implements vscode.Disposable {
     }
   }
 
+  /** Whether the folder's backend answers its health check within a few
+   * seconds (one that's running can still be too busy to). */
+  async answers(folder: string): Promise<boolean> {
+    const entry = this.entries.get(path.resolve(folder))
+    if (!entry) return false
+    try {
+      const backend = await entry.backend
+      const res = await fetch(`${backend.apiBase}/api/health`, { signal: AbortSignal.timeout(HEALTH_PROBE_MS) })
+      return res.ok
+    } catch {
+      return false
+    }
+  }
+
   /** Restarts every running backend (or one folder's, or those `which`
    * picks), keeping its users. */
   async restart(folder?: string, which?: (folder: string) => boolean) {
@@ -219,8 +233,9 @@ export class BackendManager implements vscode.Disposable {
         // The interpreter can be missing or locked for a moment -- while
         // the managed environment is rebuilt after an update, or a virus
         // scanner holds it -- so a start that couldn't even launch it is
-        // tried again before giving up.
-        if (e instanceof BackendError && /\b(ENOENT|EBUSY|EACCES|EPERM)\b/.test(e.message) && attempt < SPAWN_ATTEMPTS) {
+        // tried again before giving up. (Not a permission error: that
+        // won't clear by itself.)
+        if (e instanceof BackendError && /\b(ENOENT|EBUSY)\b/.test(e.message) && attempt < SPAWN_ATTEMPTS) {
           this.log.appendLine(`[${path.basename(folder)}] couldn't launch Python (${e.message.split('\n').pop()}); trying again`)
           progress.report({ message: 'waiting for Python' })
           await new Promise((r) => setTimeout(r, SPAWN_RETRY_MS))
@@ -296,6 +311,8 @@ const CRASH_WINDOW_MS = 5 * 60_000
 // Launching Python is tried SPAWN_ATTEMPTS times, SPAWN_RETRY_MS apart.
 const SPAWN_ATTEMPTS = 5
 const SPAWN_RETRY_MS = 2000
+// How long recovery waits for a running backend's health check.
+const HEALTH_PROBE_MS = 5000
 
 const stderrTail = new WeakMap<Backend, string>()
 

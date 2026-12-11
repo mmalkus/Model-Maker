@@ -68,7 +68,7 @@ class LLMSettingsStore:
 
         active = raw.get("active_provider")
         reference = raw.get("include_reference")
-        return cls(
+        store = cls(
             active_provider=active if isinstance(active, str) and active else None,
             per_provider=per_provider,
             include_reference=reference if isinstance(reference, bool) else None,
@@ -79,10 +79,20 @@ class LLMSettingsStore:
             timeout_seconds=number(raw.get("timeout_seconds"), 1),
             persist=True,
         )
+        from ..user_settings import set_llm_timeout_in_app
+
+        set_llm_timeout_in_app(store.timeout_seconds)
+        return store
 
     def save(self) -> None:
+        """Writes the choices to the Settings file. One that can't be
+        written (a read-only home folder, say) leaves them in effect for
+        this run only, as before they were saved at all: logged, not
+        raised, so changing a setting still works."""
         if not self.persist:
             return
+        import logging
+
         from ..user_settings import write_section
 
         saved = {}
@@ -91,19 +101,22 @@ class LLMSettingsStore:
             # Providers a deployment defines ("kind") aren't the user's to keep.
             if kept and not values.get("kind"):
                 saved[name] = kept
-        write_section(
-            "llm",
-            {
-                "active_provider": self.active_provider,
-                "per_provider": saved,
-                "include_reference": self.include_reference,
-                "agent_plan": self.agent_plan,
-                "agent_build": self.agent_build,
-                "agent_small_context": self.agent_small_context,
-                "agent_decision_hints": self.agent_decision_hints,
-                "timeout_seconds": self.timeout_seconds,
-            },
-        )
+        try:
+            write_section(
+                "llm",
+                {
+                    "active_provider": self.active_provider,
+                    "per_provider": saved,
+                    "include_reference": self.include_reference,
+                    "agent_plan": self.agent_plan,
+                    "agent_build": self.agent_build,
+                    "agent_small_context": self.agent_small_context,
+                    "agent_decision_hints": self.agent_decision_hints,
+                    "timeout_seconds": self.timeout_seconds,
+                },
+            )
+        except OSError as e:
+            logging.getLogger(__name__).warning("couldn't save the AI settings to %s: %s", e.filename, e)
 
     def for_provider(self, name: str) -> dict[str, Any]:
         return self.per_provider.get(name, {})
@@ -132,6 +145,10 @@ class LLMSettingsStore:
         )
         if timeout_seconds is not None:
             self.timeout_seconds = timeout_seconds if timeout_seconds > 0 else None
+            if self.persist:
+                from ..user_settings import set_llm_timeout_in_app
+
+                set_llm_timeout_in_app(self.timeout_seconds)
         self.save()
 
     def _apply(
