@@ -5,8 +5,11 @@ it runs (see vscode-extension-plan.md §8.2).
 
 ## 0.4.0
 
-- First stable release. Same features as 0.3.10, published on the stable
-  channel instead of as a pre-release.
+The stable release of the changes previewed in 0.3.8, 0.3.9 and 0.3.10:
+same code as 0.3.10. If you're coming from 0.3.7, read those three entries
+below.
+
+- **Upgrading from 0.3.7: requires polars 1.40.0 or newer** (from 0.3.8).
 
 ## 0.3.10
 
