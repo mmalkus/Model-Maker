@@ -276,17 +276,21 @@ export function Inspector({
   const pickPath = (path: string, key = showBrowser?.key ?? 'path') => {
     setShowBrowser(null)
     let parsed: Record<string, unknown>
+    let fromSaved = false
     try {
       parsed = JSON.parse(paramsText || '{}')
     } catch {
       parsed = { ...block.params }
+      fromSaved = true
     }
     const merged = { ...parsed, [key]: path }
     setParamsText(JSON.stringify(merged, null, 2))
     setParamsError(null)
-    // Saving here would also write the user's stale edits over params that
+    // Built on the current saved params: nothing stale to write back.
+    if (fromSaved) setSyncedParams(savedParams)
+    // Saving the user's own edits here would write them over params that
     // changed elsewhere: leave the pick in the box, for Save or Discard.
-    if (paramsConflict) return
+    else if (paramsConflict) return
     run(() => api.updateBlock(block.id, { params: merged }))
   }
 
