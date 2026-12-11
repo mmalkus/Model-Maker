@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api'
 import type { LLMSettingsOut } from './types'
 import { host } from './host'
+import { MemorySettings } from './MemorySettings'
 
 const PROVIDER_HELP: Record<string, string> = {
   lmstudio: 'Local LM Studio server -- start it from Developer > Start Server, then Fetch models below.',
@@ -33,6 +34,15 @@ export function SettingsPanel({
   const [baseUrl, setBaseUrl] = useState(providerSettings.base_url ?? '')
   const [model, setModel] = useState(providerSettings.model ?? '')
   const [apiKeyInput, setApiKeyInput] = useState('')
+  const [timeoutText, setTimeoutText] = useState(settings?.timeout_seconds != null ? String(settings.timeout_seconds) : '')
+  useEffect(() => {
+    setTimeoutText(settings?.timeout_seconds != null ? String(settings.timeout_seconds) : '')
+  }, [settings?.timeout_seconds])
+  const saveTimeout = () => {
+    const n = timeoutText.trim() === '' ? 0 : Number(timeoutText)
+    if (!Number.isFinite(n) || n < 0) return
+    if (n !== (settings?.timeout_seconds ?? 0)) update({ timeout_seconds: n })
+  }
   const [modelOptions, setModelOptions] = useState<string[]>([])
   const [fetchingModels, setFetchingModels] = useState(false)
   const [modelsError, setModelsError] = useState<string | null>(null)
@@ -248,6 +258,29 @@ export function SettingsPanel({
             </span>
           </label>
 
+          <label style={{ display: 'block', fontSize: 12, marginTop: 8 }}>
+            <div style={{ color: 'var(--mm-muted)', marginBottom: 2 }}>Wait for an AI response up to</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input
+                type="number"
+                min={0}
+                value={timeoutText}
+                placeholder="default"
+                disabled={busy || Boolean(settings.timeout_env)}
+                onChange={(e) => setTimeoutText(e.target.value)}
+                onBlur={saveTimeout}
+                onKeyDown={(e) => e.key === 'Enter' && saveTimeout()}
+                style={{ width: 80, fontSize: 12 }}
+              />
+              seconds
+            </div>
+            <div style={{ color: 'var(--mm-faint)' }}>
+              {settings.timeout_env
+                ? `Set by ${settings.timeout_env} where Model-Maker started.`
+                : 'Empty: each provider\'s own (1.5 to 10 minutes, longer for local models). Raise it for slow local models or long drafts and builds.'}
+            </div>
+          </label>
+
           {settings.agent && (
             <div style={{ borderTop: '1px solid var(--mm-border)', marginTop: 10, paddingTop: 8, fontSize: 12 }}>
               <div style={{ fontWeight: 600, marginBottom: 2 }}>AI builder</div>
@@ -306,6 +339,7 @@ export function SettingsPanel({
           )}
         </>
       )}
+      <MemorySettings />
     </div>
   )
 }

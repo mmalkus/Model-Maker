@@ -503,9 +503,15 @@ class WorkerPool:
 
 
 def pool_size_from_env() -> int:
-    """MODELMAKER_WARM_WORKERS: how many spares to keep started (0 turns
-    pre-starting off -- every task then starts its own process in line)."""
+    """MODELMAKER_WARM_WORKERS, else Settings > Memory's spare workers, else
+    2: how many spares to keep started (0 turns pre-starting off -- every
+    task then starts its own process in line)."""
+    from . import memory_settings
+
+    default = memory_settings.load().warm_workers
+    if default is None:
+        default = memory_settings.DEFAULT_WARM_WORKERS
     try:
-        return max(0, int(os.environ.get("MODELMAKER_WARM_WORKERS", "2")))
+        return max(0, int(os.environ.get("MODELMAKER_WARM_WORKERS", str(default))))
     except ValueError:
-        return 2
+        return default

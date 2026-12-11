@@ -44,11 +44,15 @@ def resolve_fn(category: str, code: str | None):
 
 # Guarding a LazyFrame's collect against running the machine out of memory
 # (see _collect_lazy). MODELMAKER_COLLECT_LIMIT_MB sets the limit outright;
-# 0 turns the guard off. Otherwise it's this share of the memory that's
-# free when the task starts: the result is copied again on its way to the
-# app process and into the cache, so a result can't take it all.
+# 0 turns the guard off. Otherwise the Settings panel's Memory section
+# (memory_settings.py) decides: a share of the memory free when the task
+# starts, or more -- a share of the installed memory, which the OS makes
+# room for by moving idle programs to swap -- up to COLLECT_COMMIT_SHARE of
+# what the OS can still hand out, swap included. Only a share: the result
+# is copied again on its way to the app process and into the cache.
 COLLECT_LIMIT_ENV = "MODELMAKER_COLLECT_LIMIT_MB"
-COLLECT_FREE_SHARE = 0.4
+COLLECT_FREE_SHARE = 0.4  # the default; see memory_settings
+COLLECT_COMMIT_SHARE = 0.4
 # Rows per streamed batch: large enough that the per-batch overhead is
 # noise, small enough that the guard stops close to the limit.
 COLLECT_BATCH_ROWS = 1_000_000
@@ -270,6 +274,50 @@ def _darwin_available_bytes(total_bytes: int) -> int | None:
     )
 
 
+def commit_free_bytes() -> int | None:
+    """Memory the OS can still hand out with swap counted -- Windows'
+    available commit (RAM plus page file), Linux's MemAvailable plus free
+    swap -- or None where it can't be told (macOS, whose swap grows on
+    demand). Going past it doesn't swap, it fails."""
+    import sys
+
+    if sys.platform == "win32":
+        import ctypes
+
+        class _MemoryStatus(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = _MemoryStatus()
+        status.dwLength = ctypes.sizeof(_MemoryStatus)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+            return None
+        return int(status.ullAvailPageFile)
+    if sys.platform == "darwin":
+        return None
+    found: dict[str, int] = {}
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                name, _, rest = line.partition(":")
+                if name in ("MemAvailable", "SwapFree"):
+                    found[name] = int(rest.split()[0]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    if "MemAvailable" not in found:
+        return None
+    return found["MemAvailable"] + found.get("SwapFree", 0)
+
+
 def available_memory_bytes() -> int | None:
     """Physical memory free right now, or None when it can't be told."""
     return memory_bytes()[0]
@@ -279,8 +327,15 @@ def collect_limit() -> tuple[int, str] | None:
     """How big a collected output may grow before it's stopped, and what
     that limit is based on (said in OutputTooBig's message, so 2.1 GB on a
     16 GB machine doesn't read as Model-Maker thinking it has 2 GB);
-    None for no limit (turned off, or the free memory can't be told)."""
+    None for no limit (turned off, or the free memory can't be told).
+
+    MODELMAKER_COLLECT_LIMIT_MB first, then a fixed limit from Settings;
+    otherwise the larger of the free-memory share and the installed-memory
+    share, the latter capped at COLLECT_COMMIT_SHARE of the memory the OS
+    can still hand out (and not counted where that can't be told)."""
     import os
+
+    from . import memory_settings
 
     raw = os.environ.get(COLLECT_LIMIT_ENV, "").strip()
     if raw:
@@ -290,15 +345,37 @@ def collect_limit() -> tuple[int, str] | None:
             mb = None
         if mb is not None:
             return None if mb <= 0 else (mb * 1024**2, f"set by {COLLECT_LIMIT_ENV}={mb}")
+    settings = memory_settings.load()
+    if settings.limit_mb is not None:
+        mb = settings.limit_mb
+        return None if mb <= 0 else (mb * 1024**2, f"a fixed {mb:,} MB, set in Settings > Memory")
     free, total = memory_bytes()
     if free is None:
         return None
     of_total = f", of {_gb(total)} in total" if total else ""
+    tail = "; other programs use the rest, and the result is copied again on its way to the app"
+    by_free = int(free * settings.free_share)
     basis = (
-        f"{COLLECT_FREE_SHARE:.0%} of the {_gb(free)} of memory free when the block started{of_total}; other "
-        "programs use the rest, and the result is copied again on its way to the app"
+        f"{settings.free_share:.0%} of the {_gb(free)} of memory free when the block started{of_total}{tail}"
     )
-    return int(free * COLLECT_FREE_SHARE), basis
+    if total and settings.total_share > 0:
+        commit = commit_free_bytes()
+        if commit is not None:
+            by_total = int(total * settings.total_share)
+            by_commit = int(commit * COLLECT_COMMIT_SHARE)
+            if min(by_total, by_commit) > by_free:
+                if by_total <= by_commit:
+                    return by_total, (
+                        f"{settings.total_share:.0%} of the {_gb(total)} installed; {_gb(free)} was free when the "
+                        "block started, and the OS moves idle programs to swap to make room"
+                        "; the result is copied again on its way to the app"
+                    )
+                return by_commit, (
+                    f"{COLLECT_COMMIT_SHARE:.0%} of the {_gb(commit)} the OS could still hand out, swap included "
+                    f"-- less than {settings.total_share:.0%} of the {_gb(total)} installed; {_gb(free)} was free "
+                    "when the block started; the result is copied again on its way to the app"
+                )
+    return by_free, basis
 
 
 def collect_limit_bytes() -> int | None:
@@ -340,8 +417,9 @@ def _collect_lazy(lf: Any) -> Any:
                 "filter to the population, sample whole IDs or aggregate (to one row per loan per snapshot, say) "
                 "-- or mark the next block's dataframe input \"lazy\": true and use Run all (streaming) so the two "
                 "run as one streamed query; sample mode keeps builds small meanwhile. "
-                f"(Closing other programs frees memory for it; {COLLECT_LIMIT_ENV} sets the limit in MB, 0 turns "
-                "it off -- but an output bigger than the machine's memory still won't fit.)"
+                "(Closing other programs frees memory for it; Settings > Memory sets how much a block may use, "
+                f"as does {COLLECT_LIMIT_ENV} in MB, 0 turning it off -- but an output bigger than the machine's "
+                "memory still won't fit.)"
             )
     if not batches:
         return pl.DataFrame(schema=lf.collect_schema())

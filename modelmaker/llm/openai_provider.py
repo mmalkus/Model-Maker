@@ -7,6 +7,7 @@ import urllib.request
 
 from .base import DraftContext, DraftResult, LLMProvider, register_provider
 from .prompts import JSON_ONLY_INSTRUCTIONS, build_user_prompt, contract_for, extract_json_response
+from ..user_settings import llm_timeout
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_TIMEOUT_SECONDS = 90
@@ -55,7 +56,7 @@ class OpenAIProvider(LLMProvider):
     ):
         self.base_url = (base_url or os.environ.get("MODELMAKER_OPENAI_BASE_URL", DEFAULT_BASE_URL)).rstrip("/")
         self.api_key = api_key or os.environ.get("MODELMAKER_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
-        self.timeout_seconds = float(os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+        self.timeout_seconds = llm_timeout(DEFAULT_TIMEOUT_SECONDS)
         self.max_tokens = int(os.environ.get("MODELMAKER_LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS))
         self.model = model or os.environ.get("MODELMAKER_LLM_MODEL")
         if not self.api_key:
@@ -104,7 +105,7 @@ class OpenAIProvider(LLMProvider):
         except TimeoutError as e:
             raise RuntimeError(
                 f"{self.base_url} did not respond within {self.timeout_seconds:.0f}s -- set "
-                "MODELMAKER_LLM_TIMEOUT_SECONDS to wait longer."
+                "MODELMAKER_LLM_TIMEOUT_SECONDS (or the AI timeout in Settings) to wait longer."
             ) from e
 
         try:

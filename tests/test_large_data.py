@@ -624,6 +624,7 @@ def test_the_default_limit_says_what_it_is_based_on(monkeypatch):
     if sys.platform in ("darwin", "win32"):
         assert free is not None
     monkeypatch.delenv(run_worker.COLLECT_LIMIT_ENV, raising=False)
+    monkeypatch.setattr(run_worker, "commit_free_bytes", lambda: None)  # only the free-memory share counts
     monkeypatch.setattr(run_worker, "memory_bytes", lambda: (int(5.3 * 1024**3), 16 * 1024**3))
     limit, basis = run_worker.collect_limit()
     assert limit == int(5.3 * 1024**3 * run_worker.COLLECT_FREE_SHARE)
@@ -664,6 +665,82 @@ def test_macos_unreadable_free_memory_means_no_limit(monkeypatch):
     assert run_worker.collect_limit() is None
     monkeypatch.setattr(run_worker, "_darwin_available_bytes", lambda total: total // 2)
     assert run_worker.collect_limit()[0] == int(8 * 1024**3 * run_worker.COLLECT_FREE_SHARE)
+
+
+GB = 1024**3
+
+
+def _memory(monkeypatch, free_gb, total_gb, commit_gb):
+    from modelmaker import run_worker
+
+    monkeypatch.delenv(run_worker.COLLECT_LIMIT_ENV, raising=False)
+    monkeypatch.setattr(run_worker, "memory_bytes", lambda: (int(free_gb * GB), int(total_gb * GB)))
+    monkeypatch.setattr(run_worker, "commit_free_bytes", lambda: None if commit_gb is None else int(commit_gb * GB))
+    return run_worker
+
+
+def test_little_free_memory_still_allows_a_share_of_the_installed_memory(monkeypatch, tmp_path):
+    # 2.3 GB free of 15.9 GB stopped a 1.0 GB output at 936 MB, though
+    # Windows would have moved idle programs to swap to make room.
+    monkeypatch.setenv("MODELMAKER_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    run_worker = _memory(monkeypatch, 2.3, 15.9, 20)
+    limit, basis = run_worker.collect_limit()
+    assert limit == int(15.9 * GB * 0.5)
+    assert basis.startswith("50% of the 15.9 GB installed; 2.3 GB was free when the block started")
+    # ...but never more than a share of what the OS can still hand out.
+    run_worker = _memory(monkeypatch, 2.3, 15.9, 11.6)
+    limit, basis = run_worker.collect_limit()
+    assert limit == int(11.6 * GB * run_worker.COLLECT_COMMIT_SHARE)
+    assert basis.startswith("40% of the 11.6 GB the OS could still hand out, swap included")
+    # With no swap to speak of, free memory decides, as before.
+    run_worker = _memory(monkeypatch, 2.3, 15.9, 2.3)
+    assert run_worker.collect_limit()[0] == int(2.3 * GB * 0.4)
+    # Where the commit can't be told (macOS), only free memory counts.
+    run_worker = _memory(monkeypatch, 2.3, 15.9, None)
+    assert run_worker.collect_limit()[0] == int(2.3 * GB * 0.4)
+
+
+def test_memory_settings_change_the_limit(monkeypatch, tmp_path):
+    from modelmaker import memory_settings
+
+    monkeypatch.setenv("MODELMAKER_SETTINGS_FILE", str(tmp_path / "sub" / "settings.json"))
+    run_worker = _memory(monkeypatch, 2, 16, 30)
+    memory_settings.save(memory_settings.MemorySettings(free_share=0.4, total_share=0.6))
+    assert run_worker.collect_limit()[0] == int(16 * GB * 0.6)
+    memory_settings.save(memory_settings.MemorySettings(free_share=0.9, total_share=0))
+    assert run_worker.collect_limit()[0] == int(2 * GB * 0.9)
+    memory_settings.save(memory_settings.MemorySettings(limit_mb=3000))
+    limit, basis = run_worker.collect_limit()
+    assert limit == 3000 * 1024**2 and "Settings > Memory" in basis
+    memory_settings.save(memory_settings.MemorySettings(limit_mb=0))
+    assert run_worker.collect_limit() is None
+    # The environment variable still wins.
+    monkeypatch.setenv(run_worker.COLLECT_LIMIT_ENV, "7")
+    assert run_worker.collect_limit()[0] == 7 * 1024**2
+    # A broken file means the defaults, not a crash.
+    monkeypatch.delenv(run_worker.COLLECT_LIMIT_ENV)
+    memory_settings.settings_path().write_text("{not json", encoding="utf-8")
+    assert memory_settings.load() == memory_settings.MemorySettings()
+
+
+def test_memory_settings_endpoints(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from modelmaker.api import app
+
+    monkeypatch.setenv("MODELMAKER_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    _memory(monkeypatch, 2, 16, 30)
+    client = TestClient(app)
+    out = client.get("/api/memory/settings").json()
+    assert (out["free_pct"], out["total_pct"], out["limit_mb"]) == (40, 50, None)
+    assert out["limit_bytes"] == 8 * GB and out["env_override"] is None
+    out = client.put("/api/memory/settings", json={"total_pct": 75}).json()
+    assert out["total_pct"] == 75 and out["limit_bytes"] == int(30 * GB * 0.4)
+    out = client.put("/api/memory/settings", json={"limit_mb": 1500}).json()
+    assert out["limit_mb"] == 1500 and out["limit_bytes"] == 1500 * 1024**2
+    out = client.put("/api/memory/settings", json={"fixed": False}).json()
+    assert out["limit_mb"] is None and out["total_pct"] == 75
+    assert client.put("/api/memory/settings", json={"free_pct": 120}).status_code == 400
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="reads the Mach VM statistics")

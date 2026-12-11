@@ -81,6 +81,8 @@ type Entry = { backend: Promise<Backend>; refs: number }
 export class BackendManager implements vscode.Disposable {
   private readonly entries = new Map<string, Entry>()
   private readonly restartEmitter = new vscode.EventEmitter<string>()
+  // When each folder's backend last stopped by itself (see crashed()).
+  private readonly crashes = new Map<string, number[]>()
   /** Fires with a folder whose backend was replaced (restart, crash). */
   readonly onDidRestart = this.restartEmitter.event
 
@@ -109,6 +111,32 @@ export class BackendManager implements vscode.Disposable {
     if (!entry || --entry.refs > 0) return
     this.entries.delete(key)
     entry.backend.then((b) => b.stop()).catch(() => {})
+  }
+
+  /** Whether the folder has a backend: none (never started, or its start
+   * failed), live, or stopped (it exited). Waits for one that's starting. */
+  async state(folder: string): Promise<'none' | 'live' | 'stopped'> {
+    const entry = this.entries.get(path.resolve(folder))
+    if (!entry) return 'none'
+    try {
+      return (await entry.backend).stopped ? 'stopped' : 'live'
+    } catch {
+      return 'none'
+    }
+  }
+
+  /** Whether the folder's backend answers its health check within a few
+   * seconds (one that's running can still be too busy to). */
+  async answers(folder: string): Promise<boolean> {
+    const entry = this.entries.get(path.resolve(folder))
+    if (!entry) return false
+    try {
+      const backend = await entry.backend
+      const res = await fetch(`${backend.apiBase}/api/health`, { signal: AbortSignal.timeout(HEALTH_PROBE_MS) })
+      return res.ok
+    } catch {
+      return false
+    }
   }
 
   /** Restarts every running backend (or one folder's, or those `which`
@@ -169,7 +197,20 @@ export class BackendManager implements vscode.Disposable {
   }
 
   private async crashed(folder: string, code: number | null) {
-    this.log.appendLine(`[${path.basename(folder)}] backend exited unexpectedly (code ${code})`)
+    const name = path.basename(folder)
+    this.log.appendLine(`[${name}] backend exited unexpectedly (code ${code})`)
+    // Restarted by itself, unless it keeps stopping: then it's something
+    // a restart won't fix, and the user is asked.
+    const now = Date.now()
+    const recent = (this.crashes.get(folder) ?? []).filter((t) => now - t < CRASH_WINDOW_MS)
+    recent.push(now)
+    this.crashes.set(folder, recent)
+    if (recent.length <= AUTO_RESTARTS) {
+      this.log.appendLine(`[${name}] restarting it`)
+      vscode.window.setStatusBarMessage(`Model-Maker: the backend for ${name} stopped (exit code ${code}) -- restarting it`, 8000)
+      await this.restart(folder)
+      return
+    }
     const choice = await vscode.window.showWarningMessage(
       `The Model-Maker backend for ${path.basename(folder)} stopped (exit code ${code}).`,
       'Restart',
@@ -189,6 +230,17 @@ export class BackendManager implements vscode.Disposable {
         return backend
       } catch (e) {
         backend.stop()
+        // The interpreter can be missing or locked for a moment -- while
+        // the managed environment is rebuilt after an update, or a virus
+        // scanner holds it -- so a start that couldn't even launch it is
+        // tried again before giving up. (Not a permission error: that
+        // won't clear by itself.)
+        if (e instanceof BackendError && /\b(ENOENT|EBUSY)\b/.test(e.message) && attempt < SPAWN_ATTEMPTS) {
+          this.log.appendLine(`[${path.basename(folder)}] couldn't launch Python (${e.message.split('\n').pop()}); trying again`)
+          progress.report({ message: 'waiting for Python' })
+          await new Promise((r) => setTimeout(r, SPAWN_RETRY_MS))
+          continue
+        }
         if (!(e instanceof PortTaken) || attempt >= 3) throw e
       }
     }
@@ -251,6 +303,16 @@ export class BackendManager implements vscode.Disposable {
 }
 
 type Progress = vscode.Progress<{ message?: string }>
+
+// A backend that stops by itself is restarted up to AUTO_RESTARTS times in
+// CRASH_WINDOW_MS before the user is asked instead.
+const AUTO_RESTARTS = 2
+const CRASH_WINDOW_MS = 5 * 60_000
+// Launching Python is tried SPAWN_ATTEMPTS times, SPAWN_RETRY_MS apart.
+const SPAWN_ATTEMPTS = 5
+const SPAWN_RETRY_MS = 2000
+// How long recovery waits for a running backend's health check.
+const HEALTH_PROBE_MS = 5000
 
 const stderrTail = new WeakMap<Backend, string>()
 

@@ -20,9 +20,12 @@ export function Inspector({
   onOpenUpdate,
   onFixWithAI,
   onOpenInLibrary,
+  onClose,
 }: {
   block: BlockOut | null
   onChanged: () => void
+  // Hide the panel (deselect the block); no button when absent.
+  onClose?: () => void
   // Which LLM provider to draft with -- picked in the Settings menu (see
   // Toolbar), not here; the inspector just uses whatever App hands it.
   provider: string | null
@@ -346,6 +349,8 @@ export function Inspector({
 
   return (
     <div style={{ width: 340, borderLeft: '1px solid var(--mm-border)', padding: 12, overflowY: 'auto', fontSize: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
       {editingName ? (
         <input
           autoFocus
@@ -370,6 +375,13 @@ export function Inspector({
           {block.name}
         </h3>
       )}
+        </div>
+        {onClose && (
+          <button onClick={onClose} title="Hide this panel" aria-label="Close panel">
+            Close
+          </button>
+        )}
+      </div>
       <div style={{ color: 'var(--mm-muted)', marginBottom: 8 }}>
         {block.category} &middot; {block.block_type} &middot; status:{' '}
         <strong style={block.status === 'running' ? { color: 'var(--mm-link)' } : undefined}>

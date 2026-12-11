@@ -496,6 +496,10 @@ export interface LLMSettingsOut {
   // outside VS Code, no claude CLI), or null when it looks ready.
   active_problem?: string | null
   include_reference: boolean | null
+  // Seconds to wait for an AI response; null = each provider's own.
+  timeout_seconds?: number | null
+  // MODELMAKER_LLM_TIMEOUT_SECONDS where the app started (it wins).
+  timeout_env?: string | null
   settings: Record<string, LLMProviderSettings>
   // The AI builder's plan and build LLMs (see agent-builder-proposal.md §9.1).
   agent: { plan: AgentLLMChoice; build: AgentLLMChoice; capable_providers: string[]; small_context?: boolean; decision_hints?: boolean }

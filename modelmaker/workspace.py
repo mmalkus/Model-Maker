@@ -185,7 +185,7 @@ class Workspace:
         self.executor = executor
         self.recovery_path: Path | None = self.cache_dir / RECOVERY_FILENAME if recovery else None
         self.env_vars = EnvVars()
-        self.llm_settings = llm_settings if llm_settings is not None else LLMSettingsStore()
+        self.llm_settings = llm_settings if llm_settings is not None else LLMSettingsStore.from_file()
         self.run_slot = RunSlot()
         self._session = self.new_session()
         # Where the claude CLI loop's MCP bridge calls back to -- set from

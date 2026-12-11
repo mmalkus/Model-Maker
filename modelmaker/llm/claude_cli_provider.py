@@ -8,6 +8,7 @@ import tempfile
 
 from .base import DraftContext, DraftResult, LLMProvider, register_provider
 from .prompts import JSON_ONLY_INSTRUCTIONS, build_user_prompt, contract_for, extract_json_response
+from ..user_settings import llm_timeout
 
 # A CLI alias rather than a pinned id: the CLI resolves it to the newest
 # Sonnet the login can run, so the default never goes stale.
@@ -29,7 +30,7 @@ class ClaudeCliProvider(LLMProvider):
 
     def __init__(self, model: str | None = None):
         self.model = model or os.environ.get("MODELMAKER_LLM_MODEL", DEFAULT_MODEL)
-        self.timeout_seconds = float(os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS", CLI_TIMEOUT_SECONDS))
+        self.timeout_seconds = llm_timeout(CLI_TIMEOUT_SECONDS)
         self.binary = shutil.which("claude")
         if not self.binary:
             raise RuntimeError("claude CLI not found on PATH; install Claude Code or choose a different LLM provider")
@@ -68,7 +69,7 @@ class ClaudeCliProvider(LLMProvider):
             raise RuntimeError(
                 f"claude CLI did not respond within {e.timeout:.0f}s using model "
                 f"{self.model!r}. A broad request can take minutes to draft -- set "
-                "MODELMAKER_LLM_TIMEOUT_SECONDS to wait longer, or narrow the request."
+                "MODELMAKER_LLM_TIMEOUT_SECONDS (or the AI timeout in Settings) to wait longer, or narrow the request."
             ) from e
         finally:
             try:

@@ -25,8 +25,9 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import capabilities, features, gitops, library_store, preflight, project
+from . import capabilities, features, gitops, library_store, memory_settings, preflight, project
 from .agent.catalogue import TAGS as BLOCK_TAGS
+from .user_settings import LLM_TIMEOUT_ENV
 from .agent.build import BUILD_LOG_DIRNAME, AgentBuild, BuildOptions, LLMChoice, build_log_dir
 from .agent.controller import BuildError
 from .agent.loop import AGENT_CAPABLE_PROVIDERS, AgentLoop
@@ -417,6 +418,8 @@ class LLMSettingsUpdate(BaseModel):
     agent_small_context: bool | None = None
     # Rule-based next-step hints in run results (see BuildOptions.decision_hints).
     agent_decision_hints: bool | None = None
+    # Seconds to wait for an AI response; 0 = each provider's own.
+    timeout_seconds: float | None = None
 
 
 # ---- helpers -------------------------------------------------------------
@@ -1434,6 +1437,11 @@ def _effective_llm_settings() -> dict[str, Any]:
         # Tri-state: null means "each provider's own default" (on for LM
         # Studio, off elsewhere) rather than an explicit choice.
         "include_reference": _llm_settings().include_reference,
+        # Seconds to wait for an AI response; null = each provider's own.
+        # timeout_env: MODELMAKER_LLM_TIMEOUT_SECONDS, set where the app
+        # started, which wins.
+        "timeout_seconds": _llm_settings().timeout_seconds,
+        "timeout_env": os.environ.get(LLM_TIMEOUT_ENV) or None,
         "settings": settings,
         # The AI builder's two LLMs, resolved (see agent_llm_choice), plus
         # which providers can drive a build at all (tool calling).
@@ -1445,6 +1453,112 @@ def _effective_llm_settings() -> dict[str, Any]:
             "decision_hints": _llm_settings().agent_decision_hints,
         },
     }
+
+
+class MemorySettingsUpdate(BaseModel):
+    # Percentages, as the Settings panel shows them (0-100).
+    free_pct: float | None = None
+    total_pct: float | None = None
+    # A fixed limit in MB; 0 = no limit. Sent as null with fixed=false
+    # to go back to the shares.
+    limit_mb: int | None = None
+    fixed: bool | None = None
+    # Share of installed memory the result cache keeps in memory; 0 = no limit.
+    cache_pct: float | None = None
+    # Spare worker processes; -1 = back to the default.
+    warm_workers: int | None = None
+
+
+def _memory_settings_out() -> dict[str, Any]:
+    """The Memory section of Settings, with what it comes to on this
+    machine right now (the limit a block starting now would get)."""
+    from .cache import MEMORY_ENV, memory_budget_bytes
+    from .run_worker import COLLECT_COMMIT_SHARE, COLLECT_LIMIT_ENV, collect_limit, commit_free_bytes, memory_bytes
+    from .worker_pool import pool_size_from_env
+
+    settings = memory_settings.load()
+    free, total = memory_bytes()
+    found = collect_limit()
+    env = os.environ.get(COLLECT_LIMIT_ENV, "").strip()
+    return {
+        "free_pct": round(settings.free_share * 100),
+        "total_pct": round(settings.total_share * 100),
+        "limit_mb": settings.limit_mb,
+        "commit_pct": round(COLLECT_COMMIT_SHARE * 100),
+        "free_bytes": free,
+        "total_bytes": total,
+        "commit_free_bytes": commit_free_bytes(),
+        "limit_bytes": None if found is None else found[0],
+        "limit_basis": None if found is None else found[1],
+        # Set where the app started: it wins over everything here.
+        "env_override": f"{COLLECT_LIMIT_ENV}={env}" if env else None,
+        "cache_pct": round(settings.cache_share * 100),
+        "cache_bytes": memory_budget_bytes(),
+        "cache_env": f"{MEMORY_ENV}={os.environ[MEMORY_ENV]}" if os.environ.get(MEMORY_ENV, "").strip() else None,
+        "warm_workers": settings.warm_workers if settings.warm_workers is not None else memory_settings.DEFAULT_WARM_WORKERS,
+        # What this app started with (a change takes effect at the next start).
+        "warm_workers_now": _WARM_WORKERS_AT_START,
+        "warm_workers_env": f"MODELMAKER_WARM_WORKERS={os.environ['MODELMAKER_WARM_WORKERS']}"
+        if os.environ.get("MODELMAKER_WARM_WORKERS", "").strip()
+        else None,
+    }
+
+
+# How many spare workers this app started with (worker_pool.pool_size_from_env
+# at import, as runner.WORKER_POOL was).
+from .worker_pool import pool_size_from_env as _pool_size  # noqa: E402
+
+_WARM_WORKERS_AT_START = _pool_size()
+
+
+@app.get("/api/memory/settings")
+def get_memory_settings() -> dict[str, Any]:
+    return _memory_settings_out()
+
+
+@app.put("/api/memory/settings")
+def update_memory_settings(req: MemorySettingsUpdate) -> dict[str, Any]:
+    for name, value in (("free_pct", req.free_pct), ("total_pct", req.total_pct), ("cache_pct", req.cache_pct)):
+        if value is not None and not 0 <= value <= 100:
+            raise HTTPException(400, f"{name} must be between 0 and 100")
+    if req.fixed is not False and req.limit_mb is not None and req.limit_mb < 0:
+        raise HTTPException(400, "limit_mb must be 0 (no limit) or more")
+    if req.warm_workers is not None and not -1 <= req.warm_workers <= 16:
+        raise HTTPException(400, "warm_workers must be from 0 to 16 (-1: the default)")
+
+    def change(settings: memory_settings.MemorySettings) -> None:
+        if req.free_pct is not None:
+            settings.free_share = req.free_pct / 100
+        if req.total_pct is not None:
+            settings.total_share = req.total_pct / 100
+        if req.fixed is False:
+            settings.limit_mb = None
+        elif req.limit_mb is not None:
+            settings.limit_mb = req.limit_mb
+        if req.cache_pct is not None:
+            settings.cache_share = req.cache_pct / 100
+        if req.warm_workers is not None:
+            settings.warm_workers = None if req.warm_workers < 0 else req.warm_workers
+
+    try:
+        # Read, changed and written under the file's lock, so two updates
+        # at once can't lose either.
+        memory_settings.update(change)
+    except OSError as e:
+        # These live only in the file (block workers read it), so unsaved
+        # they don't apply: say so rather than pretend.
+        raise HTTPException(
+            503,
+            f"couldn't save the memory settings to {memory_settings.settings_path()}: {e.strerror or e} -- "
+            "MODELMAKER_COLLECT_LIMIT_MB, MODELMAKER_CACHE_MEMORY_MB and MODELMAKER_WARM_WORKERS set them instead",
+        ) from e
+    if req.cache_pct is not None:
+        from .cache import memory_budget_bytes
+
+        # The open project's cache takes the new budget now, moving results
+        # out of memory at once when it shrank.
+        _session().runner.cache.set_memory_budget(memory_budget_bytes())
+    return _memory_settings_out()
 
 
 @app.get("/api/llm/settings")
@@ -1468,6 +1582,7 @@ def update_llm_settings(req: LLMSettingsUpdate) -> dict[str, Any]:
         req.agent_build,
         req.agent_small_context,
         req.agent_decision_hints,
+        req.timeout_seconds,
     )
     return _effective_llm_settings()
 

@@ -188,6 +188,17 @@ export const api = {
     request<EnvVarStatus>(`/env_vars/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ value }) }),
   clearEnvVar: (name: string) => request<EnvVarStatus>(`/env_vars/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
+  memorySettings: () => request<MemorySettingsOut>('/memory/settings'),
+  updateMemorySettings: (body: {
+    free_pct?: number
+    total_pct?: number
+    limit_mb?: number
+    fixed?: boolean
+    cache_pct?: number
+    warm_workers?: number
+  }) =>
+    request<MemorySettingsOut>('/memory/settings', { method: 'PUT', body: JSON.stringify(body) }),
+
   llmSettings: () => request<LLMSettingsOut>('/llm/settings'),
   updateLlmSettings: (body: {
     active_provider?: string
@@ -196,6 +207,7 @@ export const api = {
     agent_plan?: { provider?: string | null; model?: string | null }
     agent_build?: { provider?: string | null; model?: string | null }
     agent_small_context?: boolean
+    timeout_seconds?: number
     agent_decision_hints?: boolean
   }) => request<LLMSettingsOut>('/llm/settings', { method: 'PUT', body: JSON.stringify(body) }),
 
@@ -306,3 +318,24 @@ export const api = {
 // (see session.upsert_artifact, called with key=build.id), so a block's
 // provenance build_id is enough to find its report without a lookup.
 export const buildReportId = (buildId: string) => `art_build_report_${buildId}`
+
+// Settings > Memory: how big one block's output may get (see
+// modelmaker/memory_settings.py, run_worker.collect_limit).
+export type MemorySettingsOut = {
+  free_pct: number
+  total_pct: number
+  limit_mb: number | null
+  commit_pct: number
+  free_bytes: number | null
+  total_bytes: number | null
+  commit_free_bytes: number | null
+  limit_bytes: number | null
+  limit_basis: string | null
+  env_override: string | null
+  cache_pct: number
+  cache_bytes: number | null
+  cache_env: string | null
+  warm_workers: number
+  warm_workers_now: number
+  warm_workers_env: string | null
+}

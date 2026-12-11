@@ -19,6 +19,8 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
   // Open canvases, by project folder: restarted backends re-render them,
   // and Model-Maker: Save goes to the active one.
   private readonly panels = new Map<string, Set<vscode.WebviewPanel>>()
+  // Folders whose backend a canvas asked to have restarted, being done now.
+  private readonly recovering = new Set<string>()
   private active: vscode.WebviewPanel | undefined
   private lastActive: vscode.WebviewPanel | undefined
 
@@ -107,6 +109,7 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
         onSaved: () => (lastSave = Date.now()),
         onPost: (name, data) => {
           if (name === 'openLibrary') this.onOpenLibrary?.(folder, data)
+          if (name === 'backendLost') void this.recover(panel, folder, Boolean((data as { manual?: boolean } | undefined)?.manual))
         },
       }),
       watcher.onDidChange(() => this.changedOnDisk(folder, panel, () => Date.now() - lastSave < OWN_SAVE_WINDOW_MS)),
@@ -128,6 +131,52 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
 
     panel.webview.html = loadingHtml(`Starting the Model-Maker backend for ${path.basename(folder)}…`)
     await this.render(panel, folder, true)
+  }
+
+  /** The canvas can't reach its backend: it was stopped (VS Code
+   * restarting the extension after an update, say), never came up, the
+   * page points at an old one -- or it's alive but too busy to answer (a
+   * big run swapping). A gone backend is started again; a live one is never
+   * reloaded from disk, which would drop the canvas's unsaved edits, undo
+   * history and results: the page is only re-pointed at it when it answers,
+   * and restarted only when the user asks (`manual`, the canvas's Restart
+   * backend button), after confirming. */
+  private async recover(panel: vscode.WebviewPanel, folder: string, manual = false) {
+    if (this.recovering.has(folder)) return
+    this.recovering.add(folder)
+    const name = path.basename(folder)
+    try {
+      const state = await this.backends.state(folder)
+      if (state === 'stopped') {
+        this.log.appendLine(`[${name}] the canvas's backend stopped; starting a new one`)
+        await this.backends.restart(folder) // re-renders every panel on the folder (onDidRestart)
+      } else if (state === 'none') {
+        // This panel's hold on it went with it: take a new one (released
+        // when the panel closes). The project loads from disk, as on open.
+        this.log.appendLine(`[${name}] the canvas has no backend; starting one`)
+        await this.render(panel, folder, true)
+      } else if (await this.backends.answers(folder)) {
+        // Alive and answering: the page has the wrong address. Re-point it;
+        // the project stays as the backend holds it.
+        this.log.appendLine(`[${name}] the canvas lost its backend's address; reconnecting it`)
+        await this.render(panel, folder, false, false)
+      } else if (manual) {
+        const choice = await vscode.window.showWarningMessage(
+          `The Model-Maker backend for ${name} is running but not answering (busy, or out of memory). Restart it? ` +
+            'Edits not saved to model.json and finished results kept in memory are lost.',
+          { modal: true },
+          'Restart',
+        )
+        if (choice === 'Restart') {
+          this.log.appendLine(`[${name}] restarting the backend, which isn't answering, as asked`)
+          await this.backends.restart(folder)
+        }
+      } else {
+        this.log.appendLine(`[${name}] the backend is running but not answering; waiting for it`)
+      }
+    } finally {
+      this.recovering.delete(folder)
+    }
   }
 
   /** model.json changed on disk. The backend knows whether it still holds
@@ -163,11 +212,13 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
     panel.webview.postMessage({ kind: 'event', name: 'reload' })
   }
 
-  private async render(panel: vscode.WebviewPanel, folder: string, first = false) {
+  /** Points the page at the folder's backend; with `load` (the default)
+   * the backend first (re)loads the project from model.json. */
+  private async render(panel: vscode.WebviewPanel, folder: string, first = false, load = true) {
     let backend: Backend | undefined
     try {
       backend = await (first ? this.backends.acquire(folder) : this.backends.acquire(folder).finally(() => this.backends.release(folder)))
-      await backend.json('/project/load', { method: 'POST', body: { path: folder } })
+      if (load) await backend.json('/project/load', { method: 'POST', body: { path: folder } })
     } catch (e) {
       // Restarted meanwhile: the restart renders the new one.
       if (backend?.stopped) return
