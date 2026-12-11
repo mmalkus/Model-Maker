@@ -3,6 +3,30 @@
 The extension's version follows the `quantology-modelmaker` Python package
 it runs (see vscode-extension-plan.md §8.2).
 
+## 0.3.10
+
+- **Metric outputs are shown as views, not raw JSON.** Blocks can declare
+  a `"view"` on an output port: headline number tiles, formats (percent,
+  p-value, …), status pills, and bar or line charts. The built-in
+  back-testing and validation blocks use them. Outputs without a view are
+  laid out by shape (key/value rows, tables, bars, matrices). **Raw JSON**
+  and **Expand** are on every view.
+- **Run saves unsaved param edits.** With unsaved edits in the Inspector,
+  Run reads **Save & run** and saves first, instead of silently using the
+  saved params. Params changed elsewhere (undo, the assistant) reload the
+  box, or offer **Discard my edits** if you've edited it too.
+- **Settings → Memory.** A block's output may use up to half of installed
+  RAM (bounded by what the OS can still hand out), instead of a share of
+  whatever was free. The result cache share and spare workers are set
+  here too. On Windows the result cache now has a memory limit.
+- **AI settings are kept across restarts** (API keys are never written to
+  disk), with a new **AI response timeout** setting.
+- **The canvas recovers its backend** after an extension update or crash,
+  instead of showing "Reconnecting…" forever, and offers **Restart
+  backend** if that fails.
+- **The block side panel closes** on a click inside a lane, on clicking the
+  open block again, or with its new **Close** button.
+
 ## 0.3.9
 
 - **A project's `model.json` opens in the canvas.** Opening it from the
