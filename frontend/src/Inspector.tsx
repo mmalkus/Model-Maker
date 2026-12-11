@@ -36,6 +36,10 @@ export function Inspector({
   onOpenInLibrary: (file: string | null, id: string) => void
 }) {
   const [paramsText, setParamsText] = useState('')
+  // The saved params (stableJson) the text box was last loaded from: tells
+  // the user's own edits apart from params changed elsewhere (undo, the
+  // assistant, an AI build) while this block stays selected.
+  const [syncedParams, setSyncedParams] = useState('')
   const [paramsError, setParamsError] = useState<string | null>(null)
   const [preview, setPreview] = useState<PreviewOut | null>(null)
   const [showData, setShowData] = useState(false)
@@ -128,6 +132,7 @@ export function Inspector({
 
   useEffect(() => {
     setParamsText(block ? JSON.stringify(block.params, null, 2) : '')
+    setSyncedParams(block ? stableJson(block.params) : '')
     setParamsError(null)
     setPreview(null)
     setShowData(false)
@@ -140,6 +145,37 @@ export function Inspector({
     setGroupBy(block?.group_by ?? '')
     setMaxWorkers(block?.max_workers != null ? String(block.max_workers) : '')
   }, [block?.id])
+
+  // Params changed on the server while this block stayed selected: reload
+  // the text box, unless the user has edited it since it was last loaded
+  // (then the notice above Run offers to discard those edits instead).
+  const savedParams = block ? stableJson(block.params) : ''
+  useEffect(() => {
+    if (!block || savedParams === syncedParams) return
+    let text: string | null = null
+    try {
+      text = stableJson(JSON.parse(paramsText || '{}'))
+    } catch {
+      // invalid JSON: an edit in progress, keep it
+    }
+    if (text === syncedParams) setParamsText(JSON.stringify(block.params, null, 2))
+    if (text === syncedParams || text === savedParams) setSyncedParams(savedParams)
+    // Only a change of the saved params should trigger this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedParams])
+
+  // Once the box matches the saved params again (edited back by hand, say),
+  // later edits are based on them: no conflict until they change again.
+  let textParams: string | null = null
+  try {
+    textParams = stableJson(JSON.parse(paramsText || '{}'))
+  } catch {
+    // invalid JSON: an edit in progress
+  }
+  useEffect(() => {
+    if (block && textParams === savedParams && savedParams !== syncedParams) setSyncedParams(savedParams)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textParams, savedParams, syncedParams])
 
   if (!block) {
     return (
@@ -181,9 +217,16 @@ export function Inspector({
   // running the old ones.
   let paramsDirty: boolean
   try {
-    paramsDirty = stableJson(JSON.parse(paramsText || '{}')) !== stableJson(block.params)
+    paramsDirty = stableJson(JSON.parse(paramsText || '{}')) !== savedParams
   } catch {
     paramsDirty = true
+  }
+  // The user's edits are based on params that have since changed elsewhere.
+  const paramsConflict = paramsDirty && savedParams !== syncedParams
+  const discardParamEdits = () => {
+    setParamsText(JSON.stringify(block.params, null, 2))
+    setSyncedParams(savedParams)
+    setParamsError(null)
   }
 
   const runBlock = (mode: 'run_block' | 'run_to_here') => {
@@ -233,14 +276,21 @@ export function Inspector({
   const pickPath = (path: string, key = showBrowser?.key ?? 'path') => {
     setShowBrowser(null)
     let parsed: Record<string, unknown>
+    let fromSaved = false
     try {
       parsed = JSON.parse(paramsText || '{}')
     } catch {
       parsed = { ...block.params }
+      fromSaved = true
     }
     const merged = { ...parsed, [key]: path }
     setParamsText(JSON.stringify(merged, null, 2))
     setParamsError(null)
+    // Built on the current saved params: nothing stale to write back.
+    if (fromSaved) setSyncedParams(savedParams)
+    // Saving the user's own edits here would write them over params that
+    // changed elsewhere: leave the pick in the box, for Save or Discard.
+    else if (paramsConflict) return
     run(() => api.updateBlock(block.id, { params: merged }))
   }
 
@@ -375,7 +425,14 @@ export function Inspector({
 
       {paramsDirty && (
         <div style={{ background: 'var(--mm-warn-bg)', color: 'var(--mm-warn)', padding: '4px 8px', borderRadius: 6, marginBottom: 6 }}>
-          Params have unsaved edits. A run uses the saved params, so Run saves them first.
+          {paramsConflict
+            ? 'The params were changed elsewhere (undo, the assistant, an AI build) after you started editing. Saving or running would overwrite that change with your edits.'
+            : 'Params have unsaved edits. A run uses the saved params, so Run saves them first.'}
+          {paramsConflict && (
+            <button onClick={discardParamEdits} style={{ marginLeft: 6, fontSize: 11 }}>
+              Discard my edits
+            </button>
+          )}
         </div>
       )}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>

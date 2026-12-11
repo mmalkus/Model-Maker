@@ -131,6 +131,10 @@ def test_file_level_errors(source, message):
         ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "pie", "data": "r", "y": ["a"]}]}}]}, "type must be one of"),
         ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "bar", "y": ["a"]}]}}]}, "data must name"),
         ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "bar", "data": "r", "y": []}]}}]}, "y must name 1 to 4"),
+        # Unhashable values are reported, not raised.
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"formats": {"p": ["percent"]}}}]}, "formats must map"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": ["bar"], "data": "r", "y": ["a"]}]}}]}, "type must be one of"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "bar", "data": "r", "y": ["a"], "format": {}}]}}]}, "format must be one of"),
     ],
 )
 def test_block_level_errors(entry, message):

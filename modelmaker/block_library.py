@@ -484,6 +484,11 @@ def definition_from_embedded(raw: dict[str, Any], origin: str | None = None) -> 
 _EMBEDDED: dict[str, BlockDefinition] = {}
 
 
+def _one_of(v: Any, allowed: set[str]) -> bool:
+    # A list or dict here (a likely slip) would make a bare `in` raise.
+    return isinstance(v, str) and v in allowed
+
+
 def _str_list(v: Any) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
@@ -502,7 +507,7 @@ def validate_view(view: Any) -> list[str]:
         if k in view and not _str_list(view[k]):
             errors.append(f"{k} must be a list of key names")
     formats = view.get("formats", {})
-    if not isinstance(formats, dict) or any(not isinstance(k, str) or f not in VIEW_FORMATS for k, f in formats.items()):
+    if not isinstance(formats, dict) or any(not isinstance(k, str) or not _one_of(f, VIEW_FORMATS) for k, f in formats.items()):
         errors.append(f"formats must map key names to one of {sorted(VIEW_FORMATS)}")
     charts = view.get("charts", [])
     if not isinstance(charts, list):
@@ -514,7 +519,7 @@ def validate_view(view: Any) -> list[str]:
             continue
         if set(c) - CHART_KEYS:
             errors.append(f"{where}: unknown key(s) {sorted(set(c) - CHART_KEYS)}")
-        if c.get("type") not in CHART_TYPES:
+        if not _one_of(c.get("type"), CHART_TYPES):
             errors.append(f"{where}: type must be one of {sorted(CHART_TYPES)}")
         if not isinstance(c.get("data"), str):
             errors.append(f"{where}: data must name the list of records to plot")
@@ -526,7 +531,7 @@ def validate_view(view: Any) -> list[str]:
         for k in ("x", "title"):
             if k in c and not isinstance(c[k], str):
                 errors.append(f"{where}: {k} must be a string")
-        if "format" in c and c["format"] not in VIEW_FORMATS:
+        if "format" in c and not _one_of(c["format"], VIEW_FORMATS):
             errors.append(f"{where}: format must be one of {sorted(VIEW_FORMATS)}")
         if "diagonal" in c and not isinstance(c["diagonal"], bool):
             errors.append(f"{where}: diagonal must be true or false")

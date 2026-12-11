@@ -51,6 +51,20 @@ const isRecordMap = (v: unknown): v is Record<string, Obj> => {
 }
 const isNumberMap = (v: unknown): v is Record<string, number> => isObj(v) && Object.keys(v).length > 1 && Object.values(v).every(isNum)
 
+// Loops, not Math.max(...xs): spreading a big array (a 400-feature
+// correlation matrix, a ROC curve with 200k points) passes the engine's
+// argument limit and throws a RangeError.
+const maxOf = (xs: Iterable<number>, init = -Infinity) => {
+  let m = init
+  for (const x of xs) if (x > m) m = x
+  return m
+}
+const minOf = (xs: Iterable<number>, init = Infinity) => {
+  let m = init
+  for (const x of xs) if (x < m) m = x
+  return m
+}
+
 const humanize = (k: string) => k.replace(/_/g, ' ')
 const group = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 
@@ -192,7 +206,7 @@ function KeyValueRows({ entries, ctx }: { entries: [string, Json][]; ctx: Ctx })
 // of coefficients at a glance.
 function NumberBars({ map, ctx }: { map: Record<string, number>; ctx: Ctx }) {
   const entries = Object.entries(map)
-  const max = Math.max(...entries.map(([, v]) => Math.abs(v))) || 1
+  const max = maxOf(entries.map(([, v]) => Math.abs(v)), 0) || 1
   const anyNeg = entries.some(([, v]) => v < 0)
   return (
     <table style={tableStyle}>
@@ -277,8 +291,10 @@ function RecordTable({ rows, index, ctx, wide }: { rows: Obj[]; index?: string[]
 // Numeric grid shaded by value (blue positive, orange negative), scaled to
 // the largest magnitude: correlations, transition matrices.
 function MatrixGrid({ m, labels }: { m: (number | null)[][]; labels?: string[] }) {
-  const max = Math.max(...m.flat().map((x) => (isNum(x) ? Math.abs(x) : 0))) || 1
-  const cols = Math.max(...m.map((r) => r.length))
+  let max = 0
+  for (const row of m) for (const x of row) if (isNum(x) && Math.abs(x) > max) max = Math.abs(x)
+  max ||= 1
+  const cols = maxOf(m.map((r) => r.length), 0)
   return (
     <div style={scrollBox(false)}>
       <table style={{ ...tableStyle, width: 'auto' }}>
@@ -469,8 +485,8 @@ function Chart({ spec, rows, wide }: { spec: ViewChart; rows: Obj[]; wide: boole
 
   const fmt = (v: unknown) => formatScalar(v, spec.format)
   const values = rows.flatMap((r) => ys.map((k) => r[k])).filter(isNum)
-  let lo = Math.min(0, ...values)
-  let hi = Math.max(0, ...values)
+  let lo = minOf(values, 0)
+  let hi = maxOf(values, 0)
   if (spec.diagonal) {
     lo = Math.min(lo, 0)
     hi = Math.max(hi, 1)
@@ -480,19 +496,19 @@ function Chart({ spec, rows, wide }: { spec: ViewChart; rows: Obj[]; wide: boole
   hi = ticks[ticks.length - 1]
 
   const H = wide ? 260 : 170
-  const pad = { top: 8, right: 8, bottom: 22, left: 8 + Math.max(...ticks.map((t) => fmt(t).length)) * 6 }
+  const pad = { top: 8, right: 8, bottom: 22, left: 8 + maxOf(ticks.map((t) => fmt(t).length), 0) * 6 }
   const W = Math.max(width, 160)
   const iw = W - pad.left - pad.right
   const ih = H - pad.top - pad.bottom
   const y = (v: number) => pad.top + ih - ((v - lo) / (hi - lo)) * ih
   const n = rows.length
   const xNums = xs as number[]
-  const xLo = numericX ? Math.min(...xNums, spec.diagonal ? 0 : Infinity) : 0
-  const xHi = numericX ? Math.max(...xNums, spec.diagonal ? 1 : -Infinity) : 1
+  const xLo = numericX ? minOf(xNums, spec.diagonal ? 0 : Infinity) : 0
+  const xHi = numericX ? maxOf(xNums, spec.diagonal ? 1 : -Infinity) : 1
   const band = iw / n
   const xScale = (v: number) => pad.left + ((v - xLo) / (xHi - xLo || 1)) * iw
   const xAt = (i: number) => (numericX ? xScale(xNums[i]) : pad.left + band * (i + 0.5))
-  const labelEvery = Math.max(1, Math.ceil((n * 7 * Math.max(...xs.map((x) => String(x).length), 1)) / iw / 1.2))
+  const labelEvery = Math.max(1, Math.ceil((n * 7 * maxOf(xs.map((x) => String(x).length), 1)) / iw / 1.2))
 
   const onMove = (e: React.MouseEvent<SVGRectElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
