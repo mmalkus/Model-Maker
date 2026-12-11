@@ -124,6 +124,13 @@ def test_file_level_errors(source, message):
         ({"meta": {"roles": [{"column": "x", "role": "boss"}]}}, "isn't a role"),
         ({"wat": 1}, "unknown key(s) ['wat']"),
         ({"inputs": [{"name": "data"}]}, "input port(s) ['data'] aren't parameters"),
+        ({"outputs": [{"name": "out", "view": {"headline": ["a"]}}]}, "only an output holding a dict"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"bogus": 1}}]}, "view: unknown key(s) ['bogus']"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"formats": {"a": "pct"}}}]}, "formats must map"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"headline": "a"}}]}, "headline must be a list"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "pie", "data": "r", "y": ["a"]}]}}]}, "type must be one of"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "bar", "y": ["a"]}]}}]}, "data must name"),
+        ({"outputs": [{"name": "m", "type": "scalar_metric", "view": {"charts": [{"type": "bar", "data": "r", "y": []}]}}]}, "y must name 1 to 4"),
     ],
 )
 def test_block_level_errors(entry, message):
@@ -416,6 +423,25 @@ def test_update_carries_renamed_params_and_wires_and_drops_what_cant_stay(block_
     assert library_updates.status_for(block)["update_available"] is False
     session.undo()
     assert session.graph.blocks[bid].params == {"col": "a"}
+
+
+def test_an_output_view_is_served_from_the_definition_and_never_saved_with_the_project(client, tmp_path):
+    view = BLOCK_REGISTRY["grade_backtest"].views["metric"]
+    assert view["status"] == ["traffic_light"] and view["charts"][0]["data"] == "grades"
+    assert bl.validate_view({"headline": ["a"], "charts": [{"type": "line", "data": "points", "y": "tpr", "diagonal": True}]}) == []
+
+    block = client.post("/api/blocks", json={"category": "grade_backtest"}).json()
+    assert block["output_views"] == {"metric": view}
+    assert client.post("/api/blocks", json={"category": "filter"}).json()["output_views"] == {}
+
+    # Presentation only: not part of the stored ports, so saved projects
+    # are unchanged by it and a placed block always shows the current view.
+    session = ProjectSession()
+    with session.edit():
+        b = session.add_block("grade_backtest")
+    path = tmp_path / "model.json"
+    save_project(session.graph, path)
+    assert '"view"' not in path.read_text()
 
 
 def test_a_changed_builtin_is_flagged_until_accepted():

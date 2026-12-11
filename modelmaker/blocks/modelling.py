@@ -416,7 +416,17 @@ BLOCKS = {
         "group": "modelling",
         "tags": ["calibration", "pd", "lgd", "ccf_ead"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "table", "aggregate": True}, {"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {"name": "table", "aggregate": True},
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "headline": ["default_weighted", "time_weighted"],
+                    "formats": {"default_weighted": "percent", "time_weighted": "percent"},
+                },
+            },
+        ],
         "form": [
             {
                 "key": "target_col",

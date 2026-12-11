@@ -436,6 +436,11 @@ def _source_for_block(block) -> str | None:
     return definition.code if definition is not None else None
 
 
+def _views_for_block(block) -> dict[str, Any]:
+    definition = _definition_or_none(block)
+    return definition.views if definition is not None else {}
+
+
 def _form_for_block(block) -> dict[str, Any] | None:
     """The block's params form (see forms.block_form)."""
     definition = _definition_or_none(block)
@@ -542,6 +547,8 @@ def _block_out(block_id: str) -> dict[str, Any]:
         "definition_info": _definition_info(block),
         "inputs": [asdict(p) for p in block.inputs],
         "outputs": [asdict(p) for p in block.outputs],
+        # How to lay out each JSON-shaped output (see BlockDefinition.views).
+        "output_views": _views_for_block(block),
         "port_names": block.port_names,
         "group_by": block.group_by,
         "max_workers": block.max_workers,

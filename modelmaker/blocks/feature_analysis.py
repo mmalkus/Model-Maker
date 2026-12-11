@@ -20,7 +20,18 @@ BLOCKS = {
         "group": "tests",
         "tags": ["feature_selection"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "status": ["iv_band"],
+                    "charts": [
+                        {"type": "bar", "data": "rows", "x": "feature", "y": ["iv"], "title": "Information value"},
+                    ],
+                },
+            },
+        ],
         "meta": {"inherit": "none"},
         "hints": "iv_table",
     },

@@ -66,6 +66,12 @@
   --mm-ok-3: #3f6259;
   --mm-overlay: rgba(255, 255, 255, 0.85);
   --mm-link: #2563eb;
+  /* Chart series, in this fixed order (a validated categorical palette:
+     adjacent pairs stay distinct under colour-blindness). Never cycled. */
+  --mm-series-1: #257de0;
+  --mm-series-2: #f47230;
+  --mm-series-3: #00b894;
+  --mm-series-4: #f2a600;
 }
 
 * {
@@ -233,6 +239,16 @@ body[class*='vscode-'] {
 }
 
 body.vscode-dark,
+/* Chart series on a dark VS Code theme: the same hues as :root, stepped
+   for a dark surface. */
+body.vscode-dark,
+body.vscode-high-contrast:not(.vscode-high-contrast-light) {
+  --mm-series-1: #338ced;
+  --mm-series-2: #e76624;
+  --mm-series-3: #00a888;
+  --mm-series-4: #d28e05;
+}
+
 body.vscode-high-contrast:not(.vscode-high-contrast-light) {
   color-scheme: dark;
 }

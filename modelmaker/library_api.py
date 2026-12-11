@@ -74,6 +74,7 @@ def block_summary(d: BlockDefinition, errors: list[str] | None = None) -> dict[s
         "requires": list(d.requires),
         "inputs": [asdict(p) for p in d.inputs],
         "outputs": [asdict(p) for p in d.outputs],
+        "output_views": d.views,
         "errors": errors or [],
         "unmet_requirements": bl.check_requirements(d),
         "architecture": architecture(d),
