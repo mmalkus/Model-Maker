@@ -153,3 +153,26 @@ def test_a_smaller_cache_budget_frees_memory_at_once(tmp_path):
     store.set_memory_budget(1)
     assert list(store._mem) == ["k3"]  # the newest stays; the rest are on disk
     assert store.get("k1") is not None
+
+
+def test_memory_updates_at_once_keep_every_change():
+    import threading
+
+    fields = ("free_share", "total_share", "cache_share")
+
+    def bump(field: str) -> None:
+        for i in range(1, 31):
+            memory_settings.update(lambda s, f=field, v=i: setattr(s, f, v / 100))
+
+    threads = [threading.Thread(target=bump, args=(f,)) for f in fields]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    loaded = memory_settings.load()
+    assert (loaded.free_share, loaded.total_share, loaded.cache_share) == (0.3, 0.3, 0.3)
+
+
+def test_a_test_starts_with_no_ai_timeout_from_an_earlier_one(monkeypatch):
+    monkeypatch.delenv(user_settings.LLM_TIMEOUT_ENV, raising=False)
+    assert user_settings.llm_timeout_override() is None

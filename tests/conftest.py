@@ -122,5 +122,10 @@ def _private_settings_file(tmp_path_factory, monkeypatch):
     """A settings file per test: the app saves AI choices and memory limits
     there (user_settings.py), and one test's choices mustn't carry into the
     next."""
+    from modelmaker import user_settings
+
     path = tmp_path_factory.mktemp("settings") / "settings.json"
     monkeypatch.setenv("MODELMAKER_SETTINGS_FILE", str(path))
+    # The app's in-memory AI timeout too (set at import, by the default
+    # workspace's store): each test reads its own file.
+    monkeypatch.setattr(user_settings, "_llm_timeout_in_app", user_settings._UNSET)

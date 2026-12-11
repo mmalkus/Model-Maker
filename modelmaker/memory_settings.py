@@ -11,10 +11,11 @@ MODELMAKER_CACHE_MEMORY_MB and MODELMAKER_WARM_WORKERS still override it."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from typing import Callable
 
-from .user_settings import number, read_section, settings_path, write_section
+from .user_settings import number, read_section, settings_path, update_section, write_section
 
-__all__ = ["MemorySettings", "load", "save", "settings_path"]
+__all__ = ["MemorySettings", "load", "save", "settings_path", "update"]
 
 # Defaults. A block's output may always take FREE_SHARE of the memory
 # free when it starts, and up to TOTAL_SHARE of the machine's installed
@@ -50,7 +51,10 @@ def _share(value: object, default: float) -> float:
 
 
 def load() -> MemorySettings:
-    raw = read_section("memory")
+    return _parse(read_section("memory"))
+
+
+def _parse(raw: dict) -> MemorySettings:
     limit = number(raw.get("limit_mb"), 0)
     cache = number(raw.get("cache_share"), 0, 1)
     warm = number(raw.get("warm_workers"), 0, 16)
@@ -65,3 +69,15 @@ def load() -> MemorySettings:
 
 def save(settings: MemorySettings) -> None:
     write_section("memory", asdict(settings))
+
+
+def update(change: Callable[[MemorySettings], None]) -> MemorySettings:
+    """Loads, has `change` edit and saves the settings in one step under
+    the file's write lock, so two updates at once can't lose either."""
+
+    def apply(raw: dict) -> dict:
+        settings = _parse(raw)
+        change(settings)
+        return asdict(settings)
+
+    return _parse(update_section("memory", apply))

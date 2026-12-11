@@ -15,12 +15,12 @@ import os
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 SETTINGS_FILE_ENV = "MODELMAKER_SETTINGS_FILE"
 # One writer at a time in this process: the API serves requests on a
 # thread pool, and two sections saved at once must not lose either change.
-_WRITE_LOCK = threading.Lock()
+_WRITE_LOCK = threading.RLock()
 
 
 def settings_path() -> Path:
@@ -62,6 +62,16 @@ def write_section(name: str, values: dict[str, Any]) -> None:
             except OSError:
                 pass
             raise
+
+
+def update_section(name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    """Reads one section, has `change` make its new value and writes that,
+    all under the write lock, so two updates at once can't lose either.
+    Returns the new value; raises OSError as write_section does."""
+    with _WRITE_LOCK:
+        values = change(read_section(name))
+        write_section(name, values)
+        return values
 
 
 def number(value: Any, low: float, high: float | None = None) -> float | None:

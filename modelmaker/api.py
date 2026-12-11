@@ -1518,30 +1518,32 @@ def get_memory_settings() -> dict[str, Any]:
 
 @app.put("/api/memory/settings")
 def update_memory_settings(req: MemorySettingsUpdate) -> dict[str, Any]:
-    settings = memory_settings.load()
-    for name, value in (("free_pct", req.free_pct), ("total_pct", req.total_pct)):
+    for name, value in (("free_pct", req.free_pct), ("total_pct", req.total_pct), ("cache_pct", req.cache_pct)):
         if value is not None and not 0 <= value <= 100:
             raise HTTPException(400, f"{name} must be between 0 and 100")
-    if req.free_pct is not None:
-        settings.free_share = req.free_pct / 100
-    if req.total_pct is not None:
-        settings.total_share = req.total_pct / 100
-    if req.fixed is False:
-        settings.limit_mb = None
-    elif req.limit_mb is not None:
-        if req.limit_mb < 0:
-            raise HTTPException(400, "limit_mb must be 0 (no limit) or more")
-        settings.limit_mb = req.limit_mb
-    if req.cache_pct is not None:
-        if not 0 <= req.cache_pct <= 100:
-            raise HTTPException(400, "cache_pct must be between 0 and 100")
-        settings.cache_share = req.cache_pct / 100
-    if req.warm_workers is not None:
-        if not -1 <= req.warm_workers <= 16:
-            raise HTTPException(400, "warm_workers must be from 0 to 16 (-1: the default)")
-        settings.warm_workers = None if req.warm_workers < 0 else req.warm_workers
+    if req.fixed is not False and req.limit_mb is not None and req.limit_mb < 0:
+        raise HTTPException(400, "limit_mb must be 0 (no limit) or more")
+    if req.warm_workers is not None and not -1 <= req.warm_workers <= 16:
+        raise HTTPException(400, "warm_workers must be from 0 to 16 (-1: the default)")
+
+    def change(settings: memory_settings.MemorySettings) -> None:
+        if req.free_pct is not None:
+            settings.free_share = req.free_pct / 100
+        if req.total_pct is not None:
+            settings.total_share = req.total_pct / 100
+        if req.fixed is False:
+            settings.limit_mb = None
+        elif req.limit_mb is not None:
+            settings.limit_mb = req.limit_mb
+        if req.cache_pct is not None:
+            settings.cache_share = req.cache_pct / 100
+        if req.warm_workers is not None:
+            settings.warm_workers = None if req.warm_workers < 0 else req.warm_workers
+
     try:
-        memory_settings.save(settings)
+        # Read, changed and written under the file's lock, so two updates
+        # at once can't lose either.
+        memory_settings.update(change)
     except OSError as e:
         # These live only in the file (block workers read it), so unsaved
         # they don't apply: say so rather than pretend.
