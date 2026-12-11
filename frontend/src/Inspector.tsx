@@ -164,6 +164,19 @@ export function Inspector({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedParams])
 
+  // Once the box matches the saved params again (edited back by hand, say),
+  // later edits are based on them: no conflict until they change again.
+  let textParams: string | null = null
+  try {
+    textParams = stableJson(JSON.parse(paramsText || '{}'))
+  } catch {
+    // invalid JSON: an edit in progress
+  }
+  useEffect(() => {
+    if (block && textParams === savedParams && savedParams !== syncedParams) setSyncedParams(savedParams)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textParams, savedParams, syncedParams])
+
   if (!block) {
     return (
       <div style={{ width: 340, borderLeft: '1px solid var(--mm-border)', padding: 12, color: 'var(--mm-faint)', fontSize: 12 }}>
@@ -271,6 +284,9 @@ export function Inspector({
     const merged = { ...parsed, [key]: path }
     setParamsText(JSON.stringify(merged, null, 2))
     setParamsError(null)
+    // Saving here would also write the user's stale edits over params that
+    // changed elsewhere: leave the pick in the box, for Save or Discard.
+    if (paramsConflict) return
     run(() => api.updateBlock(block.id, { params: merged }))
   }
 
@@ -406,7 +422,7 @@ export function Inspector({
       {paramsDirty && (
         <div style={{ background: 'var(--mm-warn-bg)', color: 'var(--mm-warn)', padding: '4px 8px', borderRadius: 6, marginBottom: 6 }}>
           {paramsConflict
-            ? 'The params were changed elsewhere (undo, the assistant, an AI build) after you started editing. Save & run would overwrite that change with your edits.'
+            ? 'The params were changed elsewhere (undo, the assistant, an AI build) after you started editing. Saving or running would overwrite that change with your edits.'
             : 'Params have unsaved edits. A run uses the saved params, so Run saves them first.'}
           {paramsConflict && (
             <button onClick={discardParamEdits} style={{ marginLeft: 6, fontSize: 11 }}>
