@@ -20,7 +20,13 @@ BLOCKS = {
         "group": "tests",
         "tags": ["performance"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {"headline": ["ks_statistic", "p_value"], "formats": {"p_value": "p_value"}},
+            },
+        ],
         "form": [
             {
                 "key": "score_col",
@@ -45,7 +51,7 @@ BLOCKS = {
         "group": "tests",
         "tags": ["performance"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [{"name": "metric", "type": "scalar_metric", "view": {"headline": ["auc", "gini"]}}],
         "form": [
             {
                 "key": "score_col",
@@ -70,7 +76,25 @@ BLOCKS = {
         "group": "tests",
         "tags": ["rating_scale", "pd"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "headline": ["monotonic"],
+                    "formats": {"default_rate": "percent"},
+                    "charts": [
+                        {
+                            "type": "bar",
+                            "data": "grades",
+                            "y": ["default_rate"],
+                            "title": "Default rate per grade",
+                            "format": "percent",
+                        },
+                    ],
+                },
+            },
+        ],
         "form": [
             {"key": "grade_col", "label": "Grade column", "kind": "column"},
             {
@@ -90,7 +114,25 @@ BLOCKS = {
         "group": "tests",
         "tags": ["stability"],
         "inputs": [{"name": "expected"}, {"name": "actual"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "headline": ["psi"],
+                    "formats": {"expected_pct": "percent", "actual_pct": "percent"},
+                    "charts": [
+                        {
+                            "type": "bar",
+                            "data": "buckets",
+                            "y": ["expected_pct", "actual_pct"],
+                            "title": "Share per bucket",
+                            "format": "percent",
+                        },
+                    ],
+                },
+            },
+        ],
         "form": [
             {"key": "col", "label": "Column to compare", "kind": "column"},
             {"key": "bins", "label": "Bins", "kind": "number"},
@@ -105,7 +147,26 @@ BLOCKS = {
         "group": "tests",
         "tags": ["performance", "output"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "headline": ["auc", "gini"],
+                    "hide": ["points"],
+                    "charts": [
+                        {
+                            "type": "line",
+                            "data": "points",
+                            "x": "fpr",
+                            "y": ["tpr"],
+                            "title": "ROC curve",
+                            "diagonal": True,
+                        },
+                    ],
+                },
+            },
+        ],
         "meta": {"inherit": "none"},
         "hints": "roc_curve",
     },
@@ -116,7 +177,25 @@ BLOCKS = {
         "group": "tests",
         "tags": ["calibration", "pd"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "headline": ["hl_statistic", "p_value"],
+                    "formats": {"p_value": "p_value"},
+                    "charts": [
+                        {
+                            "type": "bar",
+                            "data": "buckets",
+                            "x": "bucket",
+                            "y": ["expected_count", "observed_count"],
+                            "title": "Expected vs observed defaults",
+                        },
+                    ],
+                },
+            },
+        ],
         "meta": {"inherit": "none"},
         "hints": "calibration_test",
     },
@@ -147,7 +226,23 @@ BLOCKS = {
         "group": "tests",
         "tags": ["calibration", "lgd", "ccf_ead"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "charts": [
+                        {
+                            "type": "bar",
+                            "data": "buckets",
+                            "x": "bucket",
+                            "y": ["predicted_mean", "observed_mean"],
+                            "title": "Predicted vs observed per bucket",
+                        },
+                    ],
+                },
+            },
+        ],
         "form": [
             {"key": "actual_col", "label": "Actual column", "kind": "column", "auto_role": "target"},
             {
@@ -168,7 +263,33 @@ BLOCKS = {
         "group": "tests",
         "tags": ["rating_scale", "calibration", "pd"],
         "inputs": [{"name": "df"}],
-        "outputs": [{"name": "metric", "type": "scalar_metric"}],
+        "outputs": [
+            {
+                "name": "metric",
+                "type": "scalar_metric",
+                "view": {
+                    "headline": ["n_red", "monotonic", "herfindahl"],
+                    "formats": {
+                        "observed_dr": "percent",
+                        "pd": "percent",
+                        "binomial_p_value": "p_value",
+                        "jeffreys_p_value": "p_value",
+                        "confidence": "percent",
+                    },
+                    "status": ["traffic_light"],
+                    "charts": [
+                        {
+                            "type": "bar",
+                            "data": "grades",
+                            "x": "grade",
+                            "y": ["pd", "observed_dr"],
+                            "title": "PD vs observed default rate",
+                            "format": "percent",
+                        },
+                    ],
+                },
+            },
+        ],
         "form": [
             {"key": "grade_col", "label": "Grade column", "kind": "column"},
             {

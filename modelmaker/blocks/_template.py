@@ -33,6 +33,9 @@ BLOCKS = {
         # means the function returns a pl.LazyFrame (the engine collects it).
         # "aggregate": True marks an output as a statistics table (one row
         # per feature/bin/grade/..., never per record).
+        # "view": {...} on a scalar_metric/model output says how the app
+        # lays out its dict: headline keys, number formats, status columns,
+        # charts. See "Output views" in docs/block-authoring.md.
         # Large sources: an input block returns pl.scan_csv/scan_parquet
         # (lazy output), select only the needed columns and reduce early;
         # a big CSV (zipped or not) is staged to Parquet once -- the

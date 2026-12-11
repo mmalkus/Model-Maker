@@ -6,6 +6,7 @@ import { CodeEditor } from './CodeEditor'
 import { DataModal } from './DataModal'
 import { FileBrowser } from './FileBrowser'
 import { ParamsForm } from './ParamsForm'
+import { MetricView } from './MetricView'
 import type { BlockOut, DraftOut, PreviewOut, SchemaColumn } from './types'
 import { host } from './host'
 import { has } from './features'
@@ -175,17 +176,31 @@ export function Inspector({
     }
   }
 
-  const saveAndRunParams = () => {
-    try {
-      const parsed = JSON.parse(paramsText || '{}')
-      setParamsError(null)
-      run(async () => {
-        await api.updateBlock(block.id, { params: parsed })
-        await guardedRun('run_block', block.id, () => api.run(block.id))
-      })
-    } catch {
-      setParamsError('invalid JSON')
+  // Params edited here but not saved yet. A run always uses the saved
+  // params, so Run saves them first (and says so) rather than silently
+  // running the old ones.
+  let paramsDirty: boolean
+  try {
+    paramsDirty = stableJson(JSON.parse(paramsText || '{}')) !== stableJson(block.params)
+  } catch {
+    paramsDirty = true
+  }
+
+  const runBlock = (mode: 'run_block' | 'run_to_here') => {
+    let parsed: Record<string, unknown> | null = null
+    if (paramsDirty) {
+      try {
+        parsed = JSON.parse(paramsText || '{}')
+        setParamsError(null)
+      } catch {
+        setParamsError('invalid JSON')
+        return
+      }
     }
+    run(async () => {
+      if (parsed) await api.updateBlock(block.id, { params: parsed })
+      await guardedRun(mode, block.id, () => (mode === 'run_block' ? api.run(block.id) : api.runToHere(block.id)))
+    })
   }
 
   const dataframePort = block.outputs.find((p) => p.type === 'dataframe' || dynamicDataframePorts.has(p.name))?.name
@@ -358,13 +373,31 @@ export function Inspector({
       )}
       <MemoryAdvice block={block} run={run} />
 
+      {paramsDirty && (
+        <div style={{ background: 'var(--mm-warn-bg)', color: 'var(--mm-warn)', padding: '4px 8px', borderRadius: 6, marginBottom: 6 }}>
+          Params have unsaved edits. A run uses the saved params, so Run saves them first.
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-        <button disabled={busy || block.status === 'running'} onClick={() => run(() => guardedRun('run_block', block.id, () => api.run(block.id)))}>
-          Run
+        <button
+          disabled={busy || block.status === 'running'}
+          onClick={() => runBlock('run_block')}
+          title={paramsDirty ? 'Save the edited params, then run this block' : 'Run this block with its saved params'}
+        >
+          {paramsDirty ? 'Save & run' : 'Run'}
         </button>
-        <button disabled={busy || block.status === 'running'} onClick={() => run(() => guardedRun('run_to_here', block.id, () => api.runToHere(block.id)))}>
-          Run to here
+        <button
+          disabled={busy || block.status === 'running'}
+          onClick={() => runBlock('run_to_here')}
+          title={paramsDirty ? 'Save the edited params, then run everything up to and including this block' : 'Run everything up to and including this block'}
+        >
+          {paramsDirty ? 'Save & run to here' : 'Run to here'}
         </button>
+        {paramsDirty && (
+          <button disabled={busy} onClick={saveParams} title="Save the edited params without running">
+            Save
+          </button>
+        )}
         {block.status === 'running' && (
           <button
             onClick={() => run(() => api.cancelRun())}
@@ -423,7 +456,7 @@ export function Inspector({
           ))}
 
       {Object.entries(metricValues).map(([name, value]) => (
-        <MetricView key={name} name={name} value={value} />
+        <MetricView key={name} name={name} value={value} view={block.output_views?.[name]} />
       ))}
 
       {block.category !== 'display_table' && (
@@ -463,7 +496,7 @@ export function Inspector({
             <button disabled={busy} onClick={saveParams}>
               Save params
             </button>
-            <button disabled={busy || block.status === 'running'} onClick={saveAndRunParams} title="Save params, then run this block">
+            <button disabled={busy || block.status === 'running'} onClick={() => runBlock('run_block')} title="Save params, then run this block">
               Save &amp; run
             </button>
           </div>
@@ -669,38 +702,10 @@ function DefinitionBanner({
   )
 }
 
-function formatMetricScalar(value: unknown): string {
-  if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toFixed(4)
-  if (value === null || value === undefined) return String(value)
-  if (typeof value === 'object') return JSON.stringify(value)
-  return String(value)
-}
-
-// Renders a scalar_metric/model artifact (or whatever a "View value" block's
-// "any" port turned out to hold, once it's not a dataframe or an image) as a
-// small key/value table -- these are always plain flat-ish dicts (KS/AUC/
-// PSI results, GLM coefficients, ...), never something that needs a chart.
-function MetricView({ name, value }: { name: string; value: unknown }) {
-  const entries = value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value as Record<string, unknown>) : null
-  return (
-    <div style={{ marginBottom: 12 }}>
-      <div style={{ fontWeight: 600, marginBottom: 4 }}>{name}</div>
-      {entries ? (
-        <table style={{ fontSize: 11, borderCollapse: 'collapse', width: '100%' }}>
-          <tbody>
-            {entries.map(([k, v]) => (
-              <tr key={k}>
-                <td style={{ padding: '2px 8px 2px 0', color: 'var(--mm-muted)', verticalAlign: 'top', whiteSpace: 'nowrap' }}>{k}</td>
-                <td style={{ padding: '2px 0', wordBreak: 'break-word' }}>{formatMetricScalar(v)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <pre style={{ background: 'var(--mm-bg-subtle)', border: '1px solid var(--mm-border)', borderRadius: 6, padding: 8, fontSize: 11, margin: 0 }}>
-          {JSON.stringify(value, null, 2)}
-        </pre>
-      )}
-    </div>
+// JSON with object keys sorted, so params compare equal whatever order the
+// form or the JSON box wrote their keys in.
+function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
   )
 }

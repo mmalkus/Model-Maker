@@ -27,6 +27,26 @@ export interface PortSpec {
   aggregate?: boolean
 }
 
+// How the app lays out a JSON-shaped output (an output port's `view` in a
+// block's BLOCKS entry; see docs/block-authoring.md and MetricView.tsx).
+export type ViewFormat = 'number' | 'integer' | 'percent' | 'p_value' | 'compact'
+export interface ViewChart {
+  type: 'bar' | 'line'
+  data: string
+  x?: string
+  y: string | string[]
+  title?: string
+  format?: ViewFormat
+  diagonal?: boolean
+}
+export interface OutputView {
+  headline?: string[]
+  formats?: Record<string, ViewFormat>
+  status?: string[]
+  charts?: ViewChart[]
+  hide?: string[]
+}
+
 // One params form field, as the API serves it (see modelmaker/forms.py:
 // a block's own BlockSpec.form fields, then fields inferred from its
 // function's signature).
@@ -105,6 +125,8 @@ export interface BlockOut {
   definition_info: DefinitionInfo | null
   inputs: PortSpec[]
   outputs: PortSpec[]
+  // Each JSON-shaped output port's view, by port name (absent: laid out by shape).
+  output_views?: Record<string, OutputView>
   port_names: Record<string, string>
   // Column to run this block once per distinct value of (see
   // BlockInstance.group_by in graph.py) -- null means plain, ungrouped
@@ -305,6 +327,7 @@ export interface LibraryBlock {
   requires: string[]
   inputs: PortSpec[]
   outputs: PortSpec[]
+  output_views?: Record<string, OutputView>
   errors: string[]
   unmet_requirements: string[]
   architecture: BlockArchitecture

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from './api'
 import { DataModal } from './DataModal'
 import { ASSIGNABLE_ROLES, ROLE_LABELS, useAssignRolesPref } from './roles'
-import type { Artifact, PortType, PreviewOut } from './types'
+import type { Artifact, OutputView, PortType, PreviewOut } from './types'
+import { MetricView } from './MetricView'
 import { host } from './host'
 import { has } from './features'
 
@@ -20,12 +21,15 @@ export function PortDataView({
   port,
   portType,
   title,
+  view,
   onChanged,
 }: {
   blockId: string
   port: string
   portType: PortType | undefined
   title: string
+  // How the block lays out this port's value, when it declares one.
+  view?: OutputView
   onChanged?: () => void
 }) {
   const [preview, setPreview] = useState<PreviewOut | null>(null)
@@ -304,10 +308,10 @@ export function PortDataView({
         <div>
           {error ? (
             <span style={{ color: 'var(--mm-error)' }}>{error}</span>
+          ) : value ? (
+            <MetricView value={value.v} view={view} />
           ) : (
-            <pre style={{ margin: 0, fontSize: 11, whiteSpace: 'pre-wrap' }}>
-              {value ? JSON.stringify(value.v, null, 2) : 'Loading...'}
-            </pre>
+            <span style={{ color: 'var(--mm-faint)' }}>Loading...</span>
           )}
         </div>
       )}

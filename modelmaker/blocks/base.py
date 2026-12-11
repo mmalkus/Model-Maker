@@ -188,6 +188,15 @@ class BlockDefinition:
         return " ".join(self.description.strip().split("\n\n", 1)[0].split())
 
     @property
+    def views(self) -> dict[str, dict[str, Any]]:
+        """Each output port's `view` (how the app lays out a JSON-shaped
+        result: headline numbers, formats, status columns, charts -- see
+        docs/block-authoring.md), by port name. Presentation only: kept out
+        of PortSpec so project files never carry it, and read from the
+        definition so a placed block shows its built-in's current view."""
+        return {p["name"]: dict(p["view"]) for p in self.meta.get("outputs", []) if isinstance(p.get("view"), dict)}
+
+    @property
     def aggregate_outputs(self) -> tuple[str, ...]:
         return tuple(p.name for p in self.outputs if p.aggregate and p.type == "dataframe")
 

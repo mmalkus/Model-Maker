@@ -58,7 +58,13 @@ BLOCK_KEYS = {
     "display_name", "version", "block_type", "group", "tags", "requires", "inputs", "outputs",
     "form", "meta", "hints", "display", "renamed", "renamed_ports", "capabilities", "use_instead",
 }
-PORT_KEYS = {"name", "type", "required", "lazy", "aggregate"}
+PORT_KEYS = {"name", "type", "required", "lazy", "aggregate", "view"}
+# An output port's `view` (see validate_view and docs/block-authoring.md).
+VIEW_KEYS = {"headline", "formats", "status", "charts", "hide"}
+VIEW_FORMATS = {"number", "integer", "percent", "p_value", "compact"}
+CHART_KEYS = {"type", "data", "x", "y", "title", "format", "diagonal"}
+CHART_TYPES = {"bar", "line"}
+MAX_CHART_SERIES = 4
 FIELD_KEYS = {"key", "label", "kind", "placeholder", "step", "options", "auto_role"}
 META_KEYS = {"inherit", "new_role", "roles"}
 ROLE_RULE_KEYS = {"column", "column_param", "column_suffix", "fallback", "role", "if_taken", "displaced", "new_only"}
@@ -297,6 +303,11 @@ def validate_definition(d: BlockDefinition, *, signature: bool = True) -> list[s
                 errors.append(f"port {p['name']!r}: unknown type {p.get('type')!r}")
             if p.get("aggregate") and (side == "inputs" or p.get("type", "dataframe") != "dataframe"):
                 errors.append(f"port {p['name']!r}: only a dataframe output can be aggregate")
+            if "view" in p:
+                if side == "inputs" or p.get("type", "dataframe") in ("dataframe", "image"):
+                    errors.append(f"port {p['name']!r}: only an output holding a dict (scalar_metric, model, any) can have a view")
+                else:
+                    errors.extend(f"port {p['name']!r}: view: {e}" for e in validate_view(p["view"]))
     for f in m.get("form", []):
         if not isinstance(f, dict) or "key" not in f:
             errors.append("form entries need a 'key'")
@@ -471,6 +482,55 @@ def definition_from_embedded(raw: dict[str, Any], origin: str | None = None) -> 
 
 
 _EMBEDDED: dict[str, BlockDefinition] = {}
+
+
+def _str_list(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def validate_view(view: Any) -> list[str]:
+    """Problems with an output port's `view`: how the app lays out the
+    dict the port holds. Keys name entries of that dict, which only exist
+    once the block runs, so only the view's own shape is checked here --
+    the app skips anything that names a key the result doesn't have."""
+    if not isinstance(view, dict):
+        return ["must be a dict"]
+    errors: list[str] = []
+    if set(view) - VIEW_KEYS:
+        errors.append(f"unknown key(s) {sorted(set(view) - VIEW_KEYS)}")
+    for k in ("headline", "status", "hide"):
+        if k in view and not _str_list(view[k]):
+            errors.append(f"{k} must be a list of key names")
+    formats = view.get("formats", {})
+    if not isinstance(formats, dict) or any(not isinstance(k, str) or f not in VIEW_FORMATS for k, f in formats.items()):
+        errors.append(f"formats must map key names to one of {sorted(VIEW_FORMATS)}")
+    charts = view.get("charts", [])
+    if not isinstance(charts, list):
+        return errors + ["charts must be a list"]
+    for i, c in enumerate(charts):
+        where = f"charts[{i}]"
+        if not isinstance(c, dict):
+            errors.append(f"{where} must be a dict")
+            continue
+        if set(c) - CHART_KEYS:
+            errors.append(f"{where}: unknown key(s) {sorted(set(c) - CHART_KEYS)}")
+        if c.get("type") not in CHART_TYPES:
+            errors.append(f"{where}: type must be one of {sorted(CHART_TYPES)}")
+        if not isinstance(c.get("data"), str):
+            errors.append(f"{where}: data must name the list of records to plot")
+        y = c.get("y")
+        if isinstance(y, str):
+            y = [y]
+        if not _str_list(y) or not 1 <= len(y) <= MAX_CHART_SERIES:
+            errors.append(f"{where}: y must name 1 to {MAX_CHART_SERIES} keys")
+        for k in ("x", "title"):
+            if k in c and not isinstance(c[k], str):
+                errors.append(f"{where}: {k} must be a string")
+        if "format" in c and c["format"] not in VIEW_FORMATS:
+            errors.append(f"{where}: format must be one of {sorted(VIEW_FORMATS)}")
+        if "diagonal" in c and not isinstance(c["diagonal"], bool):
+            errors.append(f"{where}: diagonal must be true or false")
+    return errors
 
 
 def definition_for(block) -> BlockDefinition:

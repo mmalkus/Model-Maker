@@ -80,7 +80,14 @@ export function PortInspector({
         {block.name} :: {port}
       </div>
 
-      <PortDataView blockId={blockId} port={port} portType={portType} title={title} onChanged={onChanged} />
+      <PortDataView
+        blockId={blockId}
+        port={port}
+        portType={portType}
+        title={title}
+        view={block.output_views?.[port]}
+        onChanged={onChanged}
+      />
     </div>
   )
 }

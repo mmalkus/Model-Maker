@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { api } from './api'
 import { CodeEditor } from './CodeEditor'
+import { MetricView } from './MetricView'
 import type {
   AIDraftOut,
   BlockTag,
@@ -883,7 +884,7 @@ function TryOutView({ result }: { result: TryOut }) {
               </table>
             </div>
           )}
-          {v.type === 'value' && <pre style={{ margin: 0, fontSize: 11 }}>{JSON.stringify(v.value, null, 2)}</pre>}
+          {v.type === 'value' && <MetricView value={v.value} />}
         </div>
       ))}
     </div>

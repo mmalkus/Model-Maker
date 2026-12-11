@@ -152,6 +152,7 @@ parameters the app fills in (`output_dir`, `block_id`, role params such as
 | `meta` | How output columns get their roles. See below. |
 | `hints` | The decision-hint rule that judges the block's result in an AI build. See below. |
 | `display` | Show the block's result right on its canvas node: `"table"`, `"kpi"` or `"value"`. See below. |
+| `view` (on an output port) | How the app lays out a dict output: headline keys, number formats, status columns, charts. See *Output views* below. |
 | `renamed` | `{"old_param": "new_param"}`. **Update** carries the old value over. |
 | `renamed_ports` | `{"old_port": "new_port"}`. **Update** keeps the wires connected. |
 | `capabilities` | What the block needs the workspace to allow, beyond pure computation: `"filesystem"`, `"datasets"`, `"sources"`, `"exports"`. See below. Field kinds add their own. |
@@ -396,6 +397,46 @@ Every block's output columns get their metadata from one rule:
   The `predict` block uses it, so scoring a table that already carries
   another model's prediction makes the new one `predicted` and the old
   one a `feature`.
+
+### Output views: `view`
+
+A `scalar_metric`, `model` or `any` output holds a dict. The app lays it
+out by shape on its own: scalars as key/value rows, a list of records as a
+table, a dict of numbers as signed bars, a matrix as a shaded grid. A
+`"view"` on the output port says what matters in it:
+
+```python
+"outputs": [
+    {
+        "name": "metric",
+        "type": "scalar_metric",
+        "view": {
+            "headline": ["n_red", "monotonic"],
+            "formats": {"observed_dr": "percent", "pd": "percent", "binomial_p_value": "p_value"},
+            "status": ["traffic_light"],
+            "charts": [
+                {"type": "bar", "data": "grades", "x": "grade", "y": ["pd", "observed_dr"],
+                 "title": "PD vs observed default rate", "format": "percent"},
+            ],
+        },
+    },
+],
+```
+
+| Key | Meaning |
+|---|---|
+| `headline` | Top-level keys shown as large tiles above everything else. |
+| `formats` | `{key: format}`, applied wherever the key appears: top level, table columns and nested dicts. Formats: `number`, `integer`, `percent` (0.042 shows as 4.20%), `p_value` (tiny values in exponent notation), `compact` (1.3M). |
+| `status` | Keys whose values are statuses, shown as coloured pills with an icon. `green`/`pass`/`ok` show as good, `amber`/`warn` as a warning, `red`/`fail` as bad, anything else as neutral. In a table, status columns move next to the first column. |
+| `charts` | A list of charts of a top-level list of records. `type` is `bar` (grouped bars) or `line`. `data` names the list, `y` names 1 to 4 numeric keys (one series each, on one shared axis), and `x` names the category key. Without `x`, the first non-numeric key is used, or else the row number. `title`, a `format` for the axis and tooltip, and `"diagonal": true` (a dashed y = x reference, for a ROC curve) are optional. |
+| `hide` | Top-level keys not to show, e.g. the raw points behind a chart. **Raw JSON** still shows them. |
+
+The view names keys that only exist once the block runs, so the validator
+checks the view's own shape, not the names. A key that the result doesn't
+have is skipped. The view is presentation only: it isn't saved in project
+files, and a placed built-in always shows the current one. Every view has
+**Raw JSON** for the exact value and **Expand** for a wide window with
+every row.
 
 ### Decision hints: `hints`
 
