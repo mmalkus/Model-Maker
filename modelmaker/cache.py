@@ -60,7 +60,8 @@ _LEGACY = re.compile(r"^[0-9a-f]{16}\.pkl$")
 # cap a deployment sets for task results.
 MAX_BYTES = wire.DEFAULT_MAX_BYTES
 # The in-memory budget, in MB: MODELMAKER_CACHE_MEMORY_MB when set (0 = no
-# limit), else this share of the machine's physical memory.
+# limit), else Settings > Memory's share of the machine's physical memory
+# (memory_settings.py), DEFAULT_MEMORY_SHARE until changed there.
 MEMORY_ENV = "MODELMAKER_CACHE_MEMORY_MB"
 DEFAULT_MEMORY_SHARE = 0.25
 MIN_MEMORY_BYTES = 256 * 1024**2
@@ -79,11 +80,18 @@ def memory_budget_bytes() -> int | None:
             log.warning("ignoring %s=%r: not a whole number of MB", MEMORY_ENV, raw)
         else:
             return None if mb <= 0 else mb * 1024**2
-    try:
-        total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    except (AttributeError, ValueError, OSError):
-        return None  # not knowable here (e.g. Windows): no limit, as before
-    return max(MIN_MEMORY_BYTES, int(total * DEFAULT_MEMORY_SHARE))
+    from . import memory_settings
+    from .run_worker import memory_bytes
+
+    share = memory_settings.load().cache_share
+    if share <= 0:
+        return None
+    # memory_bytes reads Windows' too (os.sysconf has no SC_PHYS_PAGES
+    # there, which left the cache without a limit on Windows).
+    total = memory_bytes()[1]
+    if total is None:
+        return None  # not knowable here: no limit
+    return max(MIN_MEMORY_BYTES, int(total * share))
 
 
 def entry_size(entry: "CacheEntry") -> int:

@@ -4,10 +4,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+# The per-provider fields saved to the settings file (never api_key).
+_SAVED_PROVIDER_FIELDS = ("model", "base_url")
+
+
 @dataclass
 class LLMSettingsStore:
-    """UI-editable LLM settings for the running server, kept in memory only
-    (like ProjectSession -- nothing here persists across a restart). Every
+    """UI-editable LLM settings for the running server. The app's own store
+    (from_file) also keeps them in the Settings file (user_settings.py), so
+    the choices hold across restarts -- all but the API keys, which stay in
+    memory only; a store made directly (tests, embedding) keeps nothing. Every
     field defaults to "unset" (None/empty): until the Settings panel changes
     something, each provider falls back to its own constructor defaults
     (env vars, then hardcoded constants), exactly as before this store
@@ -35,6 +41,69 @@ class LLMSettingsStore:
     agent_small_context: bool = False
     # The AI builder's decision hints (BuildOptions.decision_hints).
     agent_decision_hints: bool = False
+    # How long to wait for an AI response, in seconds; None = each
+    # provider's own (see user_settings.llm_timeout, which reads it).
+    timeout_seconds: float | None = None
+    # Whether changes are written to the Settings file.
+    persist: bool = field(default=False, repr=False, compare=False)
+
+    @classmethod
+    def from_file(cls) -> "LLMSettingsStore":
+        """The store the app uses: what the Settings file holds, saved back
+        on every change."""
+        from ..user_settings import number, read_section
+
+        raw = read_section("llm")
+        per_provider: dict[str, dict[str, Any]] = {}
+        for name, values in (raw.get("per_provider") or {}).items():
+            if isinstance(name, str) and isinstance(values, dict):
+                kept = {k: v for k, v in values.items() if k in _SAVED_PROVIDER_FIELDS and isinstance(v, str) and v}
+                if kept:
+                    per_provider[name] = kept
+
+        def choice(value: Any) -> dict[str, Any]:
+            if not isinstance(value, dict):
+                return {}
+            return {k: v for k, v in value.items() if k in ("provider", "model") and isinstance(v, str) and v}
+
+        active = raw.get("active_provider")
+        reference = raw.get("include_reference")
+        return cls(
+            active_provider=active if isinstance(active, str) and active else None,
+            per_provider=per_provider,
+            include_reference=reference if isinstance(reference, bool) else None,
+            agent_plan=choice(raw.get("agent_plan")),
+            agent_build=choice(raw.get("agent_build")),
+            agent_small_context=raw.get("agent_small_context") is True,
+            agent_decision_hints=raw.get("agent_decision_hints") is True,
+            timeout_seconds=number(raw.get("timeout_seconds"), 1),
+            persist=True,
+        )
+
+    def save(self) -> None:
+        if not self.persist:
+            return
+        from ..user_settings import write_section
+
+        saved = {}
+        for name, values in self.per_provider.items():
+            kept = {k: v for k, v in values.items() if k in _SAVED_PROVIDER_FIELDS and isinstance(v, str) and v}
+            # Providers a deployment defines ("kind") aren't the user's to keep.
+            if kept and not values.get("kind"):
+                saved[name] = kept
+        write_section(
+            "llm",
+            {
+                "active_provider": self.active_provider,
+                "per_provider": saved,
+                "include_reference": self.include_reference,
+                "agent_plan": self.agent_plan,
+                "agent_build": self.agent_build,
+                "agent_small_context": self.agent_small_context,
+                "agent_decision_hints": self.agent_decision_hints,
+                "timeout_seconds": self.timeout_seconds,
+            },
+        )
 
     def for_provider(self, name: str) -> dict[str, Any]:
         return self.per_provider.get(name, {})
@@ -48,6 +117,32 @@ class LLMSettingsStore:
         agent_build: dict[str, Any] | None = None,
         agent_small_context: bool | None = None,
         agent_decision_hints: bool | None = None,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        """Applies the changes given (None = leave as is) and saves them.
+        A timeout of 0 goes back to each provider's own."""
+        self._apply(
+            active_provider,
+            include_reference,
+            settings,
+            agent_plan,
+            agent_build,
+            agent_small_context,
+            agent_decision_hints,
+        )
+        if timeout_seconds is not None:
+            self.timeout_seconds = timeout_seconds if timeout_seconds > 0 else None
+        self.save()
+
+    def _apply(
+        self,
+        active_provider: str | None,
+        include_reference: bool | None,
+        settings: dict[str, dict[str, Any]] | None,
+        agent_plan: dict[str, Any] | None,
+        agent_build: dict[str, Any] | None,
+        agent_small_context: bool | None,
+        agent_decision_hints: bool | None,
     ) -> None:
         if agent_small_context is not None:
             self.agent_small_context = agent_small_context

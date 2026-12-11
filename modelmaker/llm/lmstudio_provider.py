@@ -7,6 +7,7 @@ import urllib.request
 
 from .base import DraftContext, DraftResult, LLMProvider, register_provider
 from .prompts import JSON_ONLY_INSTRUCTIONS, build_user_prompt, contract_for, extract_json_response
+from ..user_settings import llm_timeout
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
@@ -57,7 +58,7 @@ class LMStudioProvider(LLMProvider):
         include_reference: bool | None = None,
     ):
         self.base_url = (base_url or os.environ.get("MODELMAKER_LLM_BASE_URL", DEFAULT_BASE_URL)).rstrip("/")
-        self.timeout_seconds = float(os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+        self.timeout_seconds = llm_timeout(DEFAULT_TIMEOUT_SECONDS)
         self.max_tokens = int(os.environ.get("MODELMAKER_LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS))
         if include_reference is None:
             include_reference = os.environ.get("MODELMAKER_LLM_INCLUDE_REFERENCE", "true").strip().lower() in _TRUTHY
@@ -105,7 +106,7 @@ class LMStudioProvider(LLMProvider):
             raise RuntimeError(
                 f"LM Studio did not respond within {self.timeout_seconds:.0f}s -- local "
                 "generation can be slow, especially on the first request while the model "
-                "loads. Set MODELMAKER_LLM_TIMEOUT_SECONDS to wait longer."
+                "loads. Raise the AI timeout in Settings (or MODELMAKER_LLM_TIMEOUT_SECONDS) to wait longer."
             ) from e
 
         try:

@@ -28,6 +28,9 @@ import tempfile  # noqa: E402
 _CACHE_DIR = tempfile.mkdtemp(prefix="modelmaker-test-cache-")
 os.environ["MODELMAKER_CACHE_DIR"] = _CACHE_DIR
 atexit.register(shutil.rmtree, _CACHE_DIR, ignore_errors=True)
+# The Settings panel's file (memory_settings.py) -- never the user's own
+# ~/.modelmaker/settings.json, whose memory limits would change results.
+os.environ["MODELMAKER_SETTINGS_FILE"] = os.path.join(_CACHE_DIR, "settings.json")
 
 # Pre-started block workers (see modelmaker/worker_pool.py) pay off when
 # runs come one at a time; across pytest-xdist workers they mostly add
@@ -109,3 +112,15 @@ def no_block_code_in_this_process(monkeypatch):
     monkeypatch.setattr(block_library, "exec_block_source", spy)
     yield attempts
     assert not attempts, f"block code was executed in the test (API) process: {attempts}"
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _private_settings_file(tmp_path_factory, monkeypatch):
+    """A settings file per test: the app saves AI choices and memory limits
+    there (user_settings.py), and one test's choices mustn't carry into the
+    next."""
+    path = tmp_path_factory.mktemp("settings") / "settings.json"
+    monkeypatch.setenv("MODELMAKER_SETTINGS_FILE", str(path))

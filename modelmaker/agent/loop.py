@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 from .build import AgentBuild
 from .tools import Tool
+from ..user_settings import llm_timeout, llm_timeout_override
 
 
 class LLMUnavailable(RuntimeError):
@@ -187,7 +188,7 @@ def _post_json(
 ) -> dict[str, Any]:
     """POST JSON with the standard library (same approach as the openai/gemini
     draft providers -- no extra packages), with errors worded for the user."""
-    timeout = timeout or float(os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS", HTTP_TIMEOUT_SECONDS))
+    timeout = timeout or llm_timeout(HTTP_TIMEOUT_SECONDS)
     request = urllib.request.Request(
         url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", **headers}, method="POST"
     )
@@ -198,10 +199,10 @@ def _post_json(
         body = e.read().decode(errors="replace")[:800]
         raise RuntimeError(f"{what} returned HTTP {e.code}: {body}") from e
     except TimeoutError as e:
-        raise LLMUnavailable(f"{what} did not respond within {timeout:.0f}s -- set MODELMAKER_LLM_TIMEOUT_SECONDS to wait longer") from e
+        raise LLMUnavailable(f"{what} did not respond within {timeout:.0f}s -- raise the AI timeout in Settings (or MODELMAKER_LLM_TIMEOUT_SECONDS) to wait longer") from e
     except urllib.error.URLError as e:
         if isinstance(e.reason, TimeoutError):
-            raise LLMUnavailable(f"{what} did not respond within {timeout:.0f}s -- set MODELMAKER_LLM_TIMEOUT_SECONDS to wait longer") from e
+            raise LLMUnavailable(f"{what} did not respond within {timeout:.0f}s -- raise the AI timeout in Settings (or MODELMAKER_LLM_TIMEOUT_SECONDS) to wait longer") from e
         raise LLMUnavailable(f"could not reach {what} -- check the base URL and network access") from e
 
 
@@ -241,7 +242,7 @@ class OpenAILoop(AgentLoop):
         self.base_url = (base_url or os.environ.get("MODELMAKER_OPENAI_BASE_URL", openai_provider.DEFAULT_BASE_URL)).rstrip("/")
         self.api_key = api_key or os.environ.get("MODELMAKER_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
         self.model = model or os.environ.get("MODELMAKER_LLM_MODEL")
-        if "api.openai.com" not in self.base_url and not os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS"):
+        if "api.openai.com" not in self.base_url and llm_timeout_override() is None:
             self.timeout_seconds = LOCAL_HTTP_TIMEOUT_SECONDS
         if not self.api_key:
             raise RuntimeError("no OpenAI API key configured -- set one in Settings, or export OPENAI_API_KEY")
@@ -370,7 +371,7 @@ class LMStudioLoop(OpenAILoop):
 
         self.base_url = (base_url or os.environ.get("MODELMAKER_LLM_BASE_URL", lmstudio_provider.DEFAULT_BASE_URL)).rstrip("/")
         self.api_key = None
-        self.timeout_seconds = float(os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS", LOCAL_HTTP_TIMEOUT_SECONDS))
+        self.timeout_seconds = llm_timeout(LOCAL_HTTP_TIMEOUT_SECONDS)
         self.messages = []
         models = self._server_models()
         self.model = model or os.environ.get("MODELMAKER_LLM_MODEL") or (models[0]["id"] if models else None)
@@ -657,7 +658,7 @@ class CopilotLoop(OpenAILoop):
         if endpoint is None:
             raise RuntimeError(copilot_provider.UNAVAILABLE)
         self.base_url, self.api_key = endpoint
-        self.timeout_seconds = float(os.environ.get("MODELMAKER_LLM_TIMEOUT_SECONDS", LOCAL_HTTP_TIMEOUT_SECONDS))
+        self.timeout_seconds = llm_timeout(LOCAL_HTTP_TIMEOUT_SECONDS)
         self.messages = []
         try:
             models = copilot_provider.relay_models(self.base_url, self.api_key)

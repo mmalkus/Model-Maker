@@ -253,8 +253,10 @@ An input block over a big source should hand on only what the model
 needs -- select, filter, sample whole ids or aggregate before returning.
 A lazy output feeding a block whose input isn't `lazy` is collected
 whole, and the engine stops an output that grows past the memory the
-machine can spare (about 40% of what's free when the block starts;
-`MODELMAKER_COLLECT_LIMIT_MB` sets it, 0 turns the check off) with a
+machine can spare (by default 40% of what's free when the block starts,
+or up to 50% of the installed memory when the OS can make room by moving
+idle programs to swap; Settings > Memory changes this, and
+`MODELMAKER_COLLECT_LIMIT_MB` sets it outright, 0 turning the check off) with a
 *too big to hold in memory* error, rather than let the worker run the
 machine out of memory. The error gives the limit and what it was based on
 (for example "2.1 GB limit (40% of the 5.3 GB of memory free when the block

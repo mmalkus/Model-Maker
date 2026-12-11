@@ -37,6 +37,10 @@ const STAMP_POLL_MS = 1500
 const FOLLOW_PAUSE_MS = 5000
 
 const nodeTypes = { modelBlock: BlockNode, laneBand: LaneBand, ghostBlock: GhostNode, ghostLane: GhostLane }
+// The canvas in a VS Code webview (window.__MODELMAKER__ set; see host.ts).
+const IN_VSCODE = typeof window !== 'undefined' && Boolean(window.__MODELMAKER__)
+const RECOVER_EVERY_MS = 20_000
+const LOST_AFTER_MS = 30_000
 const edgeTypes = { dataWire: DataWireEdge }
 
 // Build phases during which the server refuses user edits (see api.py's
@@ -248,6 +252,11 @@ function AppInner() {
   const queued = useRef<{ follow: boolean; promise: Promise<void>; resolve: () => void } | null>(null)
   const failures = useRef(0)
   const [reconnecting, setReconnecting] = useState(false)
+  // In VS Code, a canvas that lost its backend asks the extension for a new
+  // one (see vscode/src/editor.ts recover()), at most every
+  // RECOVER_EVERY_MS; past LOST_AFTER_MS the banner says what to do.
+  const askedRecoverAt = useRef(0)
+  const [lostLong, setLostLong] = useState(false)
   const loadRef = useRef<(follow: boolean) => Promise<void>>(() => Promise.resolve())
   const load = useCallback(
     (follow: boolean): Promise<void> => {
@@ -271,7 +280,13 @@ function AppInner() {
           },
           () => {
             failures.current += 1
-            if (failures.current >= 3) setReconnecting(true)
+            if (failures.current >= 3) {
+              setReconnecting(true)
+              if (IN_VSCODE && Date.now() - askedRecoverAt.current > RECOVER_EVERY_MS) {
+                askedRecoverAt.current = Date.now()
+                host.post('backendLost')
+              }
+            }
           },
         )
         .finally(() => {
@@ -286,6 +301,15 @@ function AppInner() {
     [apply],
   )
   loadRef.current = load
+  // Lost for a while: the banner says so plainly and offers a restart.
+  useEffect(() => {
+    if (!reconnecting) {
+      setLostLong(false)
+      return
+    }
+    const timer = setTimeout(() => setLostLong(true), LOST_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [reconnecting])
   // After the canvas's own edits: the view stays where the user put it.
   const reload = useCallback(() => load(false), [load])
   // After changes from elsewhere (an assistant, a run, another tab): the
@@ -881,8 +905,32 @@ function AppInner() {
             fontSize: 12,
           }}
         >
-          <strong>Reconnecting to the backend…</strong>
-          <span>what's shown may be out of date; it updates as soon as the backend answers again.</span>
+          {lostLong && IN_VSCODE ? (
+            <>
+              <strong>The backend for this canvas isn't answering.</strong>
+              <span>
+                VS Code may have restarted Model-Maker (after an update, say), or it stopped. What's shown may be out of
+                date.
+              </span>
+              <button
+                onClick={() => {
+                  askedRecoverAt.current = Date.now()
+                  host.post('backendLost')
+                }}
+              >
+                Restart backend
+              </button>
+              <span>If nothing changes, close this tab and open model.json again; Model-Maker: Show Backend Log says why.</span>
+            </>
+          ) : (
+            <>
+              <strong>Reconnecting to the backend…</strong>
+              <span>
+                {IN_VSCODE ? 'starting a new one; ' : ''}what's shown may be out of date; it updates as soon as the
+                backend answers again.
+              </span>
+            </>
+          )}
         </div>
       )}
       {recovery && (
@@ -945,8 +993,17 @@ function AppInner() {
             onConnect={onConnect}
             onEdgeClick={onEdgeClick}
             onNodeClick={(_, node) => {
+              // Lane bands are nodes too, so a click inside a lane lands
+              // here rather than in onPaneClick: treat it as empty canvas.
+              // Ghost (AI preview) nodes keep the selection as it is.
+              if (node.type === 'laneBand') {
+                setSelectedId(null)
+                setSelectedPort(null)
+                return
+              }
               if (node.type !== 'modelBlock') return
-              setSelectedId(node.id)
+              // Clicking the open block again hides its panel.
+              setSelectedId((cur) => (cur === node.id && !selectedPort ? null : node.id))
               setSelectedPort(null)
             }}
             onPaneClick={() => {
@@ -1045,6 +1102,7 @@ function AppInner() {
             onOpenUpdate={(b) => setUpdateBlockId(b.id)}
             onFixWithAI={(b) => openLibrary({ kind: 'ai', start: { fixBlock: b.id } })}
             onOpenInLibrary={(file, id) => openLibrary({ kind: 'browse', selected: { file, id } })}
+            onClose={selectedBlock ? () => setSelectedId(null) : undefined}
           />
         )}
       </div>

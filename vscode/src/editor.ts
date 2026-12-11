@@ -19,6 +19,8 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
   // Open canvases, by project folder: restarted backends re-render them,
   // and Model-Maker: Save goes to the active one.
   private readonly panels = new Map<string, Set<vscode.WebviewPanel>>()
+  // Folders whose backend a canvas asked to have restarted, being done now.
+  private readonly recovering = new Set<string>()
   private active: vscode.WebviewPanel | undefined
   private lastActive: vscode.WebviewPanel | undefined
 
@@ -107,6 +109,7 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
         onSaved: () => (lastSave = Date.now()),
         onPost: (name, data) => {
           if (name === 'openLibrary') this.onOpenLibrary?.(folder, data)
+          if (name === 'backendLost') void this.recover(panel, folder)
         },
       }),
       watcher.onDidChange(() => this.changedOnDisk(folder, panel, () => Date.now() - lastSave < OWN_SAVE_WINDOW_MS)),
@@ -128,6 +131,26 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
 
     panel.webview.html = loadingHtml(`Starting the Model-Maker backend for ${path.basename(folder)}…`)
     await this.render(panel, folder, true)
+  }
+
+  /** The canvas can't reach its backend: it was stopped (VS Code
+   * restarting the extension after an update, say), never came up, or the
+   * page points at an old one. Start or restart it and re-point the page. */
+  private async recover(panel: vscode.WebviewPanel, folder: string) {
+    if (this.recovering.has(folder)) return
+    this.recovering.add(folder)
+    try {
+      const state = await this.backends.state(folder)
+      this.log.appendLine(`[${path.basename(folder)}] the canvas can't reach its backend (${state}); starting a new one`)
+      // A restart re-renders every panel on the folder (onDidRestart).
+      if (state === 'stopped') await this.backends.restart(folder)
+      // No backend: this panel's hold on it went with it, so take a new one
+      // (released when the panel closes).
+      else if (state === 'none') await this.render(panel, folder, true)
+      else await this.render(panel, folder)
+    } finally {
+      this.recovering.delete(folder)
+    }
   }
 
   /** model.json changed on disk. The backend knows whether it still holds
