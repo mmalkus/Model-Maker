@@ -3,6 +3,14 @@
 The extension's version follows the `quantology-modelmaker` Python package
 it runs (see vscode-extension-plan.md §8.2).
 
+## 0.4.0
+
+The stable release of the changes previewed in 0.3.8, 0.3.9 and 0.3.10:
+same code as 0.3.10. If you're coming from 0.3.7, read those three entries
+below.
+
+- **Upgrading from 0.3.7: requires polars 1.40.0 or newer** (from 0.3.8).
+
 ## 0.3.10
 
 - **Metric outputs are shown as views, not raw JSON.** Blocks can declare

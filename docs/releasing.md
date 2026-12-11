@@ -91,6 +91,47 @@ The extension needs:
    5. If Copilot is signed in, ask agent mode to "describe this pipeline"
       (it should call `#mmGraph`).
 
+## v0.4.0 release notes
+
+The stable release of 0.3.8, 0.3.9 and 0.3.10, which went out as
+pre-releases. Same code as 0.3.10. Stable-channel users are coming from
+0.3.7, so the notes cover all three.
+
+> **Model-Maker 0.4.0**
+>
+> **Upgrading:** requires polars 1.40.0 or newer. Filter, Derive columns
+> and Apply exclusions now reject a malformed SQL expression (`a > 1 xyz`)
+> with "can't read the expression" instead of misreading it.
+>
+> **Metric outputs are shown as views, not raw JSON:** number tiles,
+> status pills, and bar or line charts. The back-testing and validation
+> blocks use them; **Raw JSON** is still one click away.
+>
+> **VS Code: a project's `model.json` opens in the canvas.** Other
+> `model.json` files and diffs stay text, and
+> `modelmaker.openProjectsInCanvas` turns it off.
+>
+> **The canvas's AI buttons work without an API key.** With no LLM set up,
+> they hand the request to Copilot Chat or Claude Code, or copy it for
+> Cursor or Windsurf.
+>
+> **Memory.** A run warns before it loads a source too big for memory and
+> offers a streaming run instead. The memory limit now works on macOS.
+> **Settings → Memory** lets a block's output use up to half of installed
+> RAM and sets the result cache share and spare workers. On Windows the
+> result cache now has a memory limit.
+>
+> **AI settings are kept across restarts** (API keys are never written to
+> disk), with a new **AI response timeout** setting.
+>
+> **Reliability.** The canvas recovers its backend after an update or
+> crash instead of showing "Reconnecting…" forever. Run reads **Save &
+> run** and saves unsaved param edits first, instead of using the saved
+> params.
+>
+> **Assistants** can start streaming runs, wait for a run in progress,
+> update outdated library blocks, and place data-source blocks.
+
 ## v0.3.9 release notes
 
 Published as a pre-release, like 0.3.8, to test before these changes ship
