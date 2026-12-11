@@ -3,6 +3,11 @@
 The extension's version follows the `quantology-modelmaker` Python package
 it runs (see vscode-extension-plan.md §8.2).
 
+## 0.4.0
+
+- First stable release. Same features as 0.3.10, published on the stable
+  channel instead of as a pre-release.
+
 ## 0.3.10
 
 - **Metric outputs are shown as views, not raw JSON.** Blocks can declare
