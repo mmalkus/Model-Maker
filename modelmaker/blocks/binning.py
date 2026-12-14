@@ -50,7 +50,7 @@ BLOCKS = {
                 "key": "output",
                 "label": "Output",
                 "kind": "select",
-                "options": ["woe", "target_mean", "bin", "both"],
+                "options": ["auto", "woe", "target_mean", "bin", "both"],
             },
             {
                 "key": "features",
@@ -397,13 +397,15 @@ def fit_binning(
     return artifact, bins_df, summary_df
 
 
-def apply_binning(df: pl.DataFrame, binning: dict, output: str = "woe", features: list[str] | None = None) -> pl.DataFrame:
+def apply_binning(df: pl.DataFrame, binning: dict, output: str = "auto", features: list[str] | None = None) -> pl.DataFrame:
     """Applies a binning fitted by fit_binning to any sample (train, test,
     out-of-time, or new applications) without refitting -- every sample
     gets exactly the bins and WoE values derived on the fit sample.
 
     For each binned feature (or just `features`, when given) adds:
-      - `output` = "woe" (default): `<feature>_woe`, the bin's weight of
+      - `output` = "auto" (default): "woe" for a binary target,
+        "target_mean" for a continuous one.
+      - "woe": `<feature>_woe`, the bin's weight of
         evidence (binary target only) -- the usual input for a logistic
         PD model / scorecard.
       - "target_mean": `<feature>_tm`, the bin's mean target on the fit
@@ -416,9 +418,11 @@ def apply_binning(df: pl.DataFrame, binning: dict, output: str = "woe", features
 
     if binning.get("kind") != "binning":
         raise ValueError(f"apply_binning needs a binning artifact from fit_binning, got {binning.get('kind')!r}")
-    if output not in ("woe", "target_mean", "bin", "both"):
-        raise ValueError("output must be 'woe', 'target_mean', 'bin' or 'both'")
+    if output not in ("auto", "woe", "target_mean", "bin", "both"):
+        raise ValueError("output must be 'auto', 'woe', 'target_mean', 'bin' or 'both'")
     binary = binning["target_type"] == "binary"
+    if output == "auto":
+        output = "woe" if binary else "target_mean"
     if output == "woe" and not binary:
         raise ValueError("WoE needs a binary target -- use output='target_mean' for a continuous-target binning")
     value_key = "woe" if binary and output in ("woe", "both") else "value"

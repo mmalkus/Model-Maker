@@ -35,6 +35,20 @@ def test_ai_choices_survive_a_restart_but_api_keys_do_not():
     assert LLMSettingsStore.from_file().active_provider == "openai"
 
 
+def test_decision_hints_are_on_unless_switched_off_since_they_became_the_default():
+    path = user_settings.settings_path()
+    LLMSettingsStore.from_file().update("stub", None, None)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    # A file from when they were off by default says false without anyone choosing it.
+    saved["llm"].pop("agent_hints")
+    saved["llm"]["agent_decision_hints"] = False
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    store = LLMSettingsStore.from_file()
+    assert store.agent_decision_hints is True
+    store.update(None, None, None, agent_decision_hints=False)
+    assert LLMSettingsStore.from_file().agent_decision_hints is False
+
+
 def test_providers_a_deployment_defines_are_not_saved_as_the_users():
     store = LLMSettingsStore.from_file()
     store.per_provider["corp"] = {"kind": "openai", "model": "m", "base_url": "http://corp"}

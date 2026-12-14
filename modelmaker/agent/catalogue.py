@@ -28,7 +28,6 @@ AGENT_DISALLOWED: dict[str, str] = {
     "read_json": "input blocks are prepared by the user, not the AI build",
     "read_excel": "input blocks are prepared by the user, not the AI build",
     "read_sql": "input blocks are prepared by the user, not the AI build",
-    "demo_credit_data": "input blocks are prepared by the user, not the AI build",
     "read_dataset": "input blocks are prepared by the user, not the AI build",
     "read_source": "input blocks are prepared by the user, not the AI build",
     "write_csv": "writing files is left to the user",
@@ -47,7 +46,13 @@ AGENT_DISALLOWED: dict[str, str] = {
 # needs at least one tag; keep each tag to ~10 blocks so its listing stays
 # well inside a local model's tool-result cap (both checked by
 # tests/test_agent_foundations.py).
+# Marks an input block that makes its data up: the built-in demo data, and
+# the sample data blocks AI builds write. The only input blocks a build may
+# add -- they read nothing of the user's.
+SAMPLE_DATA_TAG = "sample_data"
+
 TAGS: dict[str, str] = {
+    SAMPLE_DATA_TAG: "synthetic data to try things out on -- never a stand-in for the user's real data",
     "data_prep": "row/column transformations: derive, filter, select, join, aggregate, encode, treat missings, exclusions",
     "sampling": "train/test and out-of-time splits",
     "data_quality": "profiling, data quality rules, missing values, exclusion waterfalls, target over time",
@@ -78,8 +83,8 @@ LIBRARY_ABOUT = "the user's own block library: blocks they (or earlier AI builds
 
 def library_blocks() -> dict[str, BlockDefinition]:
     """Library blocks an AI build may add: valid, requirements installed,
-    not an input block (inputs are the user's to prepare). Keyed by id;
-    their `origin` is their library file."""
+    not an input block (inputs are the user's to prepare) unless it's
+    sample data. Keyed by id; their `origin` is their library file."""
     from .. import block_library, library_store
 
     out: dict[str, BlockDefinition] = {}
@@ -87,7 +92,9 @@ def library_blocks() -> dict[str, BlockDefinition]:
         if f.parsed.file_errors:
             continue
         for d in f.parsed.definitions:
-            if f.parsed.errors.get(d.id) or d.block_type == "input" or d.id in BLOCK_REGISTRY or d.id in out:
+            if f.parsed.errors.get(d.id) or d.id in BLOCK_REGISTRY or d.id in out:
+                continue
+            if d.block_type == "input" and SAMPLE_DATA_TAG not in d.tags:
                 continue
             if block_library.check_requirements(d) or not capabilities.allowed(d):
                 continue
@@ -199,6 +206,7 @@ def block_params(spec: BlockDefinition) -> list[dict[str, Any]]:
     its code; a default that isn't a literal is given as its source text."""
     port_names = {p.name for p in spec.inputs}
     sig = spec.signature
+    options = {f.key: list(f.options) for f in spec.form if getattr(f, "options", None)}
     role_bound = {
         role_param: role.value
         for role in ROLE_PARAM_NAMES
@@ -220,6 +228,8 @@ def block_params(spec: BlockDefinition) -> list[dict[str, Any]]:
             entry["default_expr"] = param.default_source
         if name in role_bound:
             entry["auto_fills_from_role"] = role_bound[name]
+        if name in options:
+            entry["options"] = options[name]
         out.append(entry)
     return out
 

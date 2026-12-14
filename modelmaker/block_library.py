@@ -67,7 +67,7 @@ CHART_TYPES = {"bar", "line"}
 MAX_CHART_SERIES = 4
 FIELD_KEYS = {"key", "label", "kind", "placeholder", "step", "options", "auto_role"}
 META_KEYS = {"inherit", "new_role", "roles"}
-ROLE_RULE_KEYS = {"column", "column_param", "column_suffix", "fallback", "role", "if_taken", "displaced", "new_only"}
+ROLE_RULE_KEYS = {"column", "column_param", "column_suffix", "fallback", "role", "if_taken", "displaced", "displaced_if_constant", "new_only"}
 
 # Params the engine fills in itself (see runner.run_block) -- never part of a
 # params form, and allowed in a signature without a form field.
@@ -335,7 +335,7 @@ def validate_definition(d: BlockDefinition, *, signature: bool = True) -> list[s
     for rule in meta.get("roles", []):
         if set(rule) - ROLE_RULE_KEYS:
             errors.append(f"meta.roles: unknown key(s) {sorted(set(rule) - ROLE_RULE_KEYS)}")
-        for k in ("role", "if_taken", "displaced"):
+        for k in ("role", "if_taken", "displaced", "displaced_if_constant"):
             if k in rule and rule[k] not in roles:
                 errors.append(f"meta.roles: {k} {rule[k]!r} isn't a role")
         if sum(k in rule for k in ("column", "column_param", "column_suffix")) != 1:

@@ -129,6 +129,7 @@ def test_continuous_target_binning_and_target_mean_encoding():
     assert row["r2_binned"] > 0.5 and row["spearman_raw"] > 0.7
     out = apply_binning(df, artifact, output="target_mean")
     assert "x_tm" in out.columns
+    assert apply_binning(df, artifact).equals(out)  # what "auto" picks for a continuous target
     with pytest.raises(ValueError, match="binary target"):
         apply_binning(df, artifact, output="woe")
 

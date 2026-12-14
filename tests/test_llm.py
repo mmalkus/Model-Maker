@@ -216,6 +216,18 @@ def test_claude_cli_reports_an_unavailable_model_from_its_json_result(monkeypatc
         cli.ClaudeCliProvider(model="claude-bogus-9").draft(_CLI_CTX)
 
 
+def test_claude_cli_drafts_without_the_logins_mcp_servers(monkeypatch):
+    import json
+    import subprocess
+
+    def run(cmd, **kwargs):
+        assert "--strict-mcp-config" in cmd and "--mcp-config" not in cmd
+        out = json.dumps({"result": json.dumps({"code": "def f(df):\n    return df"})})
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    assert _claude_cli(monkeypatch, run).ClaudeCliProvider().draft(_CLI_CTX).code.startswith("def f")
+
+
 def test_claude_cli_timeout_points_at_the_timeout_setting(monkeypatch):
     import subprocess
 

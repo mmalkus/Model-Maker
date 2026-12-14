@@ -327,6 +327,10 @@ Guardrails are enforced by the tools, not just the prompt:
   library, where you keep or discard it.
 - **Limits.** Tool calls, new blocks, repeated failures and wall time
   are all capped.
+- **Data loading stays with you.** The one exception is made-up data: with
+  nothing selected on the canvas, the AI builds on the demo credit data, or
+  on a sample data block it writes itself, and its report says so. A sample
+  data block that tries to read a file is refused.
 
 Builds run on `claude_cli` (your existing Claude login, via a small MCP
 bridge), `anthropic`, `openai` (or any OpenAI-compatible endpoint that
@@ -346,19 +350,20 @@ reports it) or set with `MODELMAKER_LLM_CONTEXT_TOKENS`. Expect a local
 build to take a while; `MODELMAKER_LLM_TIMEOUT_SECONDS` (default 900 for
 local models) caps a single request.
 
-Two **Settings → AI builder** switches help small models:
-- **Small context** starts each build stage in a fresh conversation,
+Two **Settings → AI builder** switches:
+- **Small context** (off by default, for small models) starts each build stage in a fresh conversation,
   carrying only the outline, what's built and the decisions so far.
-- **Decision hints** adds a short, rule-based recommendation (`next`) to the
-  results the build has to judge, so the model reads a recommendation
-  rather than a statistics table. For example:
+- **Decision hints** (on by default) adds a short, rule-based recommendation (`next`) to the
+  results the build has to judge, so it checks its models and refits them
+  where needed. For example:
   - **Data:** empty, constant or id-like columns; exclusion rules that drop
     a lot or nothing; failed data-quality rules; samples with too few
     events or a different event rate.
   - **Features:** candidates, no-signal and very strong (possible leakage) features by IV;
     correlated pairs and high VIFs; unstable features; an immature last
     period.
-  - **Fits:** wrong-sign (WoE) or insignificant coefficients; a fit that
+  - **Fits:** wrong-sign or insignificant coefficients, which of them
+    overlap, and the one to drop before refitting; a fit that
     didn't converge; the stepwise selection to use; a large calibration
     shift; non-monotonic or thin rating grades; a short long-run history.
   - **Validation:** Gini, KS, Hosmer-Lemeshow, LGD/CCF accuracy and bucket

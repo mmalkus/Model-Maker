@@ -16,7 +16,8 @@ Decisions already taken (from the design discussion):
   right graph for a credit model depends on the data: which column is the
   target, what leaks, how features bin, whether a fit converges. Only a
   loop that runs blocks and reads their output can react to that.
-- **The user prepares the inputs.** The agent starts from input blocks
+- **The user prepares the inputs** (since then: or selects nothing, and the
+  agent builds on synthetic sample data it adds itself). The agent starts from input blocks
   the user has already added, run and role-tagged. It never picks files,
   reads paths or touches credentials.
 - **Plan first.** The agent proposes a plan and waits for approval before
@@ -376,8 +377,9 @@ The build works through the stages in order, in that one conversation:
 
 1. **Plan the stage.** `plan_stage(steps)`, with the earlier stages'
    outputs in view. Each step names its registry category (or `custom`),
-   its inputs (a step of this stage, or an existing block by id,
-   including those earlier stages built), key params and a `why`. Refs are
+   its inputs (a step by ref, of this call or built earlier in any stage,
+   or an existing block by id), key params and a `why`. Calling it again
+   with only new and changed steps extends the stage. Refs are
    unique across the build, so a block's provenance (`plan_step`, `stage`)
    is unambiguous. The steps appear as ghost blocks with dashed wires,
    placed by the same `layout.py` pass `add_block` uses (§8), so each real
@@ -385,7 +387,9 @@ The build works through the stages in order, in that one conversation:
    from the stage plan, never added to `SESSION.graph`, and each one
    disappears as its block is built.
 2. **Build it**, step by step (below).
-3. **Report it.** `complete_stage(summary)` ends the turn, and the build
+3. **Report it.** `complete_stage(summary, decisions, rejected,
+   open_points)` ends the turn (the last three are the handover later
+   stages get in a fresh conversation), and the build
    waits in `awaiting_stage_review` with the canvas still locked. The user
    **continues** (`approve`), and the build is resumed with the next stage,
    or **sends changes** (`feedback`), and it is resumed in the same stage.
@@ -446,7 +450,7 @@ server.
 | `connect(from_block, from_port, to_block, to_port)` | the target must be owned (or an approved change); the wire must be `valid` |
 | `disconnect(wire)` / `delete_block(block)` | owned only |
 | `set_params(block, params)` | owned, or an approved change |
-| `set_column_role(block, column, role)` | owned only; the user's role tags are read-only |
+| `set_column_role(block, roles)` | owned only; the user's role tags are read-only |
 | `run_to(block)` | `runner.run_to_here`, in sample mode (§7); returns the final status + error |
 | `note_deviation`, `ask_user`, `finish` | control tools (§4.3) |
 

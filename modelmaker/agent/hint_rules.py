@@ -197,41 +197,133 @@ def _target_trend_hints(outputs: dict[str, Any]) -> list[str]:
     return hints
 
 
-def _coefficient_hints(model: Any, woe_signs: bool) -> list[str]:
+def _coefficients(model: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(coefficient, statistics) per feature of a fitted model artifact."""
+    stats = {k: v for k, v in (model.get("statistics") or {}).items() if k != "intercept"}
+    return model.get("coefficients") or {k: v.get("estimate") for k, v in stats.items()}, stats
+
+
+def _unsound(coefs: dict[str, Any], stats: dict[str, Any], woe_signs: bool) -> tuple[list[str], list[str], list[str]]:
+    """(wrong-sign WoE, wrong-sign target-mean, insignificant) features."""
+    # WoE is higher where the outcome is rarer, so every WoE coefficient
+    # of a PD model should be negative (logistic_regression's docstring).
+    # A bin's target mean (_tm) rises with the outcome: always positive.
+    wrong_woe = [f for f, c in coefs.items() if f.endswith("_woe") and h.num(c) and c > 0] if woe_signs else []
+    wrong_tm = [f for f, c in coefs.items() if f.endswith("_tm") and h.num(c) and c < 0]
+    wrong = wrong_woe + wrong_tm
+    weak = [f for f, s in stats.items() if (s.get("p_value") or 0.0) > h.MAX_P_VALUE and f not in wrong]
+    return wrong_woe, wrong_tm, weak
+
+
+def _p_value(stats: dict[str, Any], feature: str) -> float:
+    return (stats.get(feature) or {}).get("p_value") or 0.0
+
+
+# The fits whose features can be judged one by one, and whether a WoE
+# feature's sign is known (it is for a default flag).
+REFITTED = {"logistic_regression": True, "lgd_regression": False}
+
+
+def next_drop(rule: str | None, outputs: dict[str, Any], keep: list[str] | None = None) -> tuple[str, str] | None:
+    """The one feature to drop from a fit before refitting it, and why;
+    None when every coefficient is sound (or only `keep` ones aren't), or
+    for a block that isn't one of the REFITTED fits."""
+    model = outputs.get("model")
+    if rule not in REFITTED or not isinstance(model, dict):
+        return None
+    coefs, stats = _coefficients(model)
+    if len(coefs) < 2:
+        return None
+    keep = keep or []
+    # Copies first: which of the two a fit calls the worse one is arbitrary.
+    duplicate = duplicated(outputs.get("predictions"), list(coefs), keep)
+    if duplicate:
+        return duplicate
+    wrong_woe, wrong_tm, weak = _unsound(coefs, stats, REFITTED[rule])
+    flagged = [f for f in wrong_woe + wrong_tm + weak if f not in keep]
+    if not flagged:
+        return None
+    worst = max(flagged, key=lambda f: _p_value(stats, f))
+    p = f"p = {_p_value(stats, worst):.2g}"
+    return worst, f"not significant ({p})" if worst in weak else f"wrong sign ({coefs[worst]:+.2f}, {p})"
+
+
+def duplicated(packet: Any, features: list[str], keep: list[str] | None = None) -> tuple[str, str] | None:
+    """A feature that repeats another one, which no fit can tell apart."""
+    for a, b in h.overlapping(packet, features, h.DUPLICATE_CORRELATION):
+        drop = next((f for f in (b, a) if f not in (keep or [])), None)
+        if drop:
+            return drop, f"the same information as {a if drop == b else b} (|r| >= {h.DUPLICATE_CORRELATION})"
+    return None
+
+
+def _coefficient_hints(outputs: dict[str, Any], woe_signs: bool) -> list[str]:
+    model = outputs.get("model")
     if not isinstance(model, dict):
         return []
-    stats = {k: v for k, v in (model.get("statistics") or {}).items() if k != "intercept"}
-    coefs = model.get("coefficients") or {k: v.get("estimate") for k, v in stats.items()}
+    coefs, stats = _coefficients(model)
     hints = []
     if model.get("converged") is False:
         hints.append("The fit didn't converge -- try fewer features, or check for collinear or constant ones.")
-    # WoE is higher where the outcome is rarer, so every WoE coefficient
-    # of a PD model should be negative (logistic_regression's docstring).
-    wrong = (
-        [f for f, c in coefs.items() if f.endswith("_woe") and h.num(c) and c > 0] if woe_signs else []
-    )
-    if wrong:
-        hints.append(
-            f"Positive coefficient on WoE feature(s) {h.names(wrong)} -- the wrong sign, usually collinearity. "
-            "Drop them (or the feature they overlap with) and refit."
-        )
-    weak = [f for f, s in stats.items() if (s.get("p_value") or 0.0) > h.MAX_P_VALUE and f not in wrong]
+    unknown = [f for f, s in stats.items() if "p_value" in s and s["p_value"] is None]
+    if unknown:
+        hints.append(f"No p-value for {h.names(unknown)} -- usually features that repeat each other; keep one of them and refit.")
+    wrong_woe, wrong_tm, weak = _unsound(coefs, stats, woe_signs)
+    if wrong_woe:
+        hints.append(f"Positive coefficient on WoE feature(s) {h.names(wrong_woe)} -- the wrong sign, usually collinearity.")
+    if wrong_tm:
+        hints.append(f"Negative coefficient on target-mean feature(s) {h.names(wrong_tm)} -- the wrong sign, usually collinearity.")
     if weak:
-        hints.append(f"Not significant (p > {h.MAX_P_VALUE}): {h.names(weak)} -- consider dropping them and refitting.")
+        hints.append(f"Not significant (p > {h.MAX_P_VALUE}): {h.names(weak)}.")
+    flagged = wrong_woe + wrong_tm + weak
+    if flagged:
+        hints += _next_drop_hints(outputs.get("predictions"), list(coefs), flagged, stats)
     if coefs and not hints:
-        woe = woe_signs and all(f.endswith("_woe") for f in coefs)
+        woe = all(f.endswith("_tm") or (woe_signs and f.endswith("_woe")) for f in coefs)
         hints.append(
             "Coefficients look sound: signs as expected and all significant." if woe else "All coefficients are significant."
         )
     return hints
 
 
+def _next_drop_hints(
+    packet: Any, features: list[str], flagged: list[str], stats: dict[str, Any]
+) -> list[str]:
+    """What to do about a fit's wrong-sign and insignificant features: drop
+    the worst one and refit. Never all of them at once -- features that
+    overlap make each other look weak, so that throws out the signal they
+    share."""
+    hints = []
+    pairs = [(a, b) for a, b in h.overlapping(packet, features) if a in flagged or b in flagged]
+    if pairs:
+        shown = h.names([f"{a} and {b}" for a, b in pairs])
+        hints.append(
+            f"Overlapping (|r| >= {h.HIGH_CORRELATION}): {shown} -- they make each other look weak. Keep one of each "
+            "pair, not neither."
+        )
+    worst = max(flagged, key=lambda f: _p_value(stats, f))
+    p = f" (p = {_p_value(stats, worst):.2g})" if _p_value(stats, worst) else ""
+    if len(flagged) == 1:
+        hints.append(f"Drop {worst}{p} and refit.")
+    else:
+        hints.append(
+            f"Drop one at a time: {worst}{p} first, then refit and look again -- the others may turn out fine without "
+            "it, so don't drop them together."
+        )
+    if len(flagged) > 2:
+        hints.append(
+            f"stepwise_selection (direction 'backward', p_remove {h.MAX_P_VALUE}) does that in one step, once "
+            "overlapping features are down to one."
+        )
+    return hints
+
+
 def _logistic_regression_hints(outputs: dict[str, Any]) -> list[str]:
-    return _coefficient_hints(outputs.get("model"), woe_signs=True)
+    return _coefficient_hints(outputs, woe_signs=True)
 
 
 def _lgd_regression_hints(outputs: dict[str, Any]) -> list[str]:
-    return _coefficient_hints(outputs.get("model"), woe_signs=False)
+    return _coefficient_hints(outputs, woe_signs=False)
 
 
 def _fit_master_scale_hints(outputs: dict[str, Any]) -> list[str]:

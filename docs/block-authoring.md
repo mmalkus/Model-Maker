@@ -393,7 +393,8 @@ Every block's output columns get their metadata from one rule:
   `segment`, `excluded`, `unassigned`. `id`, `target`, `predicted`,
   `weight` and `date` may each sit on at most one column. For those, `if_taken` gives the column that role instead
   when another column already has it, and `displaced` re-tags any other
-  column that has it.
+  column that has it. `displaced_if_constant` does that only when the other
+  column holds a single value (a default flag on a defaults-only table).
 - `"new_only": true` applies a rule only when the block created the
   column, not when a column with that name came through from an input.
   The `predict` block uses it, so scoring a table that already carries

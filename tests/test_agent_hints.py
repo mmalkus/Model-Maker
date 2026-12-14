@@ -233,6 +233,38 @@ def test_lgd_regression_flags_non_convergence_but_not_woe_signs():
     assert "didn't converge" in text and "wrong sign" not in text
 
 
+def _fit(coefs, p_values, **columns):
+    return {
+        "model": {"coefficients": coefs, "statistics": {f: {"p_value": p} for f, p in p_values.items()}},
+        "predictions": DataFramePacket(pl.DataFrame(columns), {}),
+    }
+
+
+def test_weak_features_are_dropped_one_at_a_time_and_overlap_is_named():
+    coefs = {"value_tm": 1.0, "type_tm": 2.0, "loan_tm": 1.0, "score_tm": 3.0}
+    out = _fit(
+        coefs,
+        {"value_tm": 0.97, "type_tm": 0.3, "loan_tm": 0.1, "score_tm": 0.001},
+        value_tm=[1.0, 2.0, 3.0, 4.0],
+        type_tm=[1.1, 2.0, 3.1, 4.0],
+        loan_tm=[1.0, -1.0, -1.0, 1.0],
+        score_tm=[1.0, -2.0, 2.0, -1.0],
+    )
+    text = _hint("lgd_regression", **out)
+    assert "value_tm and type_tm" in text and "loan_tm and" not in text and "Keep one" in text
+    assert "one at a time: value_tm (p = 0.97) first" in text
+    assert "stepwise_selection" in text
+
+    one = _hint("lgd_regression", **_fit({"a_tm": 1.0, "b_tm": 1.0}, {"a_tm": 0.4, "b_tm": 0.001}))
+    assert "Drop a_tm (p = 0.4) and refit" in one and "one at a time" not in one
+
+
+def test_a_negative_target_mean_coefficient_is_the_wrong_sign():
+    out = _fit({"value_tm": -2.6, "type_tm": 7.3}, {"value_tm": 0.01, "type_tm": 0.001})
+    text = _hint("lgd_regression", **out)
+    assert "Negative coefficient on target-mean feature(s) value_tm" in text and "Drop value_tm" in text
+
+
 def test_stepwise_names_the_selection_and_wrong_signs():
     metric = {
         "target_type": "binary",
@@ -337,6 +369,8 @@ def test_fit_distribution_and_proxy():
 def test_run_to_carries_hints_only_when_on(prepared):  # noqa: F811
     session, anchor = prepared
     b = staged(session, anchor)
+    assert b.options.decision_hints is True  # the default
+    b.options.decision_hints = False
     _, ran = _binned(session, anchor, b)
     assert "next" not in ran
 
@@ -398,3 +432,67 @@ def test_size_hints_scale_a_sample_up():
     hints = size_hints(out, 50_000.0)  # a 1,000-row sample of 50M rows
     assert len(hints) == 1 and "on the full data, about 50,000,000 rows" in hints[0]
     assert "select only the columns" in hints[0]
+
+
+def test_next_drop_takes_the_worst_feature_and_respects_keep():
+    from modelmaker.agent.hint_rules import next_drop
+
+    fit = _fit({"a_tm": -1.0, "b_tm": 1.0, "c_tm": 2.0}, {"a_tm": 0.02, "b_tm": 0.6, "c_tm": 0.001})
+    assert next_drop("lgd_regression", fit) == ("b_tm", "not significant (p = 0.6)")
+    assert next_drop("lgd_regression", fit, ["b_tm"]) == ("a_tm", "wrong sign (-1.00, p = 0.02)")
+    assert next_drop("lgd_regression", fit, ["a_tm", "b_tm"]) is None
+    assert next_drop("auc_gini", fit) is None
+    # One feature left is never dropped.
+    assert next_drop("lgd_regression", _fit({"a_tm": 1.0}, {"a_tm": 0.9})) is None
+    # No p-values: the fit couldn't tell two features apart.
+    twins = _fit({"a_tm": 1.0, "b_tm": 1.0}, {"a_tm": None, "b_tm": None}, a_tm=[1.0, 2.0, 4.0], b_tm=[2.0, 4.0, 8.0])
+    assert next_drop("lgd_regression", twins)[0] == "b_tm"
+
+
+def _noisy_steps(anchor, **fit):
+    """A fit on a real driver, a copy of it, and a column of noise."""
+    return [
+        {"ref": "f1", "category": "derive_columns", "name": "extra", "why": "w",
+         "params": {"expressions": {
+             "score_copy": "credit_score * 2",
+             "noise": "((employment_years * 7919 + credit_score * 104729) % 101) / 101.0",
+         }},
+         "inputs": [{"port": "df", "from": anchor, "from_port": "out"}]},
+        {"ref": "f2", "category": "logistic_regression", "name": "fit", "why": "w", **fit,
+         "params": {"target": "default_flag", "features": ["credit_score", "score_copy", "noise"]},
+         "inputs": [{"port": "df", "from": "f1", "from_port": "out"}]},
+    ]
+
+
+def test_a_planned_fit_is_refitted_until_sound(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    asked = _noisy_steps(anchor)
+    out = b.call_tool("plan_stage", {"steps": asked})
+    assert out["ok"], out
+    assert asked[1]["params"]["features"] == ["credit_score", "score_copy", "noise"]  # the call as logged
+    fit = out["steps"][-1]
+    assert [d["feature"] for d in fit["refits"]["dropped"]] == ["score_copy", "noise"], fit
+    assert fit["refits"]["features"] == ["credit_score"]
+    # The block on the canvas holds the final list, and so does the plan.
+    assert session.graph.blocks[fit["block"]].params["features"] == ["credit_score"]
+    assert b.current_stage["plan"]["steps"][-1]["params"]["features"] == ["credit_score"]
+    assert session.runner.status(fit["block"]) == "green"
+
+
+def test_a_planned_fit_keeps_what_the_user_wants_in(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    out = b.call_tool("plan_stage", {"steps": _noisy_steps(anchor, keep=["noise"])})
+    assert out["ok"], out
+    assert out["steps"][-1]["refits"]["features"] == ["credit_score", "noise"]
+
+
+def test_no_refits_with_hints_off(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    b.options.decision_hints = False
+    steps = _noisy_steps(anchor)
+    steps[1]["params"]["features"] = ["credit_score", "noise"]
+    out = b.call_tool("plan_stage", {"steps": steps})
+    assert out["ok"] and "refits" not in out["steps"][-1]

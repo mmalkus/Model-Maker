@@ -13,7 +13,7 @@ serves every block:
         "inherit": "all" | "none" | {"port": "df"} | {"columns_param": "by"},
         "new_role": "feature",
         "roles": [
-            {"column": "lgd", "role": "target", "if_taken": "feature"},
+            {"column": "lgd", "role": "target", "if_taken": "feature", "displaced_if_constant": "unassigned"},
             {"column_param": "output_col", "role": "predicted", "displaced": "feature"},
             {"column_param": "flag_col", "fallback": "default_{horizon}m", "role": "target"},
             {"column_suffix": "_bin", "role": "segment"},
@@ -30,7 +30,10 @@ A role rule names its column directly, via a param (`fallback` is a
 template over the params used when that param is unset), or by suffix (new
 columns only). For a unique role (target, predicted, ...), `if_taken`
 gives the column that role instead when another column already has it,
-and `displaced` re-tags any other column that has it. `new_only` applies
+and `displaced` re-tags any other column that has it.
+`displaced_if_constant` re-tags the other column only when it holds a
+single value -- a default flag once only defaults are left is no target
+any more -- before `if_taken` is considered. `new_only` applies
 the rule only when the block created the column -- not to one with that
 name passed through from an input (a predict on a table that already
 carries an earlier model's prediction).
@@ -40,6 +43,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import Any, Callable
+
+import polars as pl
 
 from .packet import UNIQUE_ROLES, ColumnMeta, ColumnRole
 
@@ -102,6 +107,10 @@ def schema_diff(spec: dict[str, Any] | None, defaults: dict[str, Any] | None = N
                     given = role
                     if role in UNIQUE_ROLES:
                         others = [n for n, m in meta.items() if n != col and m.role == role]
+                        if "displaced_if_constant" in rule and isinstance(df, pl.DataFrame) and df.height > 1:
+                            for n in [n for n in others if df[n].drop_nulls().n_unique() <= 1]:
+                                meta[n] = replace(meta[n], role=ColumnRole(rule["displaced_if_constant"]))
+                                others.remove(n)
                         if others and "if_taken" in rule:
                             given = ColumnRole(rule["if_taken"])
                         elif others and "displaced" in rule:
