@@ -274,6 +274,19 @@ def _coefficient_hints(outputs: dict[str, Any], woe_signs: bool) -> list[str]:
     unknown = [f for f, s in stats.items() if "p_value" in s and s["p_value"] is None]
     if unknown:
         hints.append(f"No p-value for {h.names(unknown)} -- usually features that repeat each other; keep one of them and refit.")
+    hints += _soundness_hints(outputs, woe_signs)
+    if coefs and not hints:
+        woe = all(f.endswith("_tm") or (woe_signs and f.endswith("_woe")) for f in coefs)
+        hints.append(
+            "Coefficients look sound: signs as expected and all significant." if woe else "All coefficients are significant."
+        )
+    return hints
+
+
+def _soundness_hints(outputs: dict[str, Any], woe_signs: bool) -> list[str]:
+    """The wrong-sign and insignificant features, and which to drop."""
+    coefs, stats = _coefficients(outputs["model"])
+    hints = []
     wrong_woe, wrong_tm, weak = _unsound(coefs, stats, woe_signs)
     if wrong_woe:
         hints.append(f"Positive coefficient on WoE feature(s) {h.names(wrong_woe)} -- the wrong sign, usually collinearity.")
@@ -284,12 +297,21 @@ def _coefficient_hints(outputs: dict[str, Any], woe_signs: bool) -> list[str]:
     flagged = wrong_woe + wrong_tm + weak
     if flagged:
         hints += _next_drop_hints(outputs.get("predictions"), list(coefs), flagged, stats)
-    if coefs and not hints:
-        woe = all(f.endswith("_tm") or (woe_signs and f.endswith("_woe")) for f in coefs)
-        hints.append(
-            "Coefficients look sound: signs as expected and all significant." if woe else "All coefficients are significant."
-        )
     return hints
+
+
+def kept_hints(rule: str, outputs: dict[str, Any], hints: list[str]) -> list[str]:
+    """A REFITTED fit's `hints` once only features the user wants in are
+    unsound: what's wrong with those replaces the advice to drop them, and
+    the rest (it didn't converge, its output is large) stays."""
+    unsound = unsound_features(rule, outputs)
+    if not unsound:
+        return hints
+    advice = _soundness_hints(outputs, REFITTED[rule])
+    return [
+        f"{f}: {why}. Kept, because the user wants it in the model -- tell them in your summary, so they can decide."
+        for f, why in unsound
+    ] + [hint for hint in hints if hint not in advice]
 
 
 def _next_drop_hints(

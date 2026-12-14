@@ -22,7 +22,7 @@ from ..runslot import RunBusy, RunFailed
 from ..session import new_id, wire_is_valid
 from . import catalogue, leakage
 from .build import AWAITING_APPROVAL, AWAITING_INPUT, BUILDING, PLANNING, STAGE_ACTIVE, STAGE_DONE, STAGE_SKIPPED, AgentBuild, ToolError
-from .hint_rules import REFITTED, duplicated, next_drop, unsound_features
+from .hint_rules import REFITTED, duplicated, kept_hints, next_drop
 from .hints import decision_hints, size_hints
 from .layout import Placer, next_lane_order
 
@@ -903,11 +903,14 @@ def _unstated_keep(b: AgentBuild, stage: dict[str, Any], steps: list[dict[str, A
     before = {s["ref"]: s["keep"] for s in (stage.get("plan") or {}).get("steps", []) if s.get("keep") is not None}
     errors = []
     for step in steps:
-        if step.get("keep") is None and step["ref"] in before:
-            step["keep"] = before[step["ref"]]
-        if step.get("category") in REFITTED and step.get("keep") is None:
+        ref = step.get("ref")
+        if step.get("keep") is None and ref in before:
+            step["keep"] = before[ref]
+        # As _refit decides it: a library block can be such a fit too.
+        spec = catalogue.lookup(step.get("category"), _lib(b))
+        if spec is not None and spec.hints in REFITTED and step.get("keep") is None:
             errors.append(
-                f"{step['ref']}: set `keep` -- the app drops unsound drivers from this fit, so it must know which ones "
+                f"{ref or 'a step without a ref'}: set `keep` -- the app drops unsound drivers from this fit, so it must know which ones "
                 "the user said the model has: those named as the model's drivers in the goal, the plan or an answer. "
                 "[] if they were only candidates, or the choice was left to you"
             )
@@ -1022,12 +1025,7 @@ def _refit(b: AgentBuild, step: dict[str, Any], bid: str, ran: dict[str, Any]) -
             keep = _kept(features, named)
             drop = next_drop(rule, outputs, keep)
             if drop is None and keep:
-                unsound = unsound_features(rule, outputs)
-                if unsound:
-                    ran = {**ran, "next": [
-                        f"{f}: {why}. Kept, because the user wants it in the model -- tell them in your summary, so they can decide."
-                        for f, why in unsound
-                    ]}
+                ran = {**ran, "next": kept_hints(rule, outputs, ran.get("next") or [])}
         elif "singular matrix" in (ran.get("error") or "").lower():
             # Two features that are the same one: no fit to judge by.
             features = list(block.params.get("features") or [])

@@ -41,7 +41,7 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
     private readonly log: vscode.OutputChannel,
   ) {
     editor.onOpenAgent = () => this.reveal()
-    editor.hasLiveBuild = (folder) => this.live && folder === this.folder
+    editor.holdsWork = (folder) => this.holdsWork(folder)
     editor.onSelection = (folder, ids) => {
       if (folder === this.folder) this.post('selection', { ids })
     }
@@ -74,9 +74,43 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
     view.onDidDispose(() => {
       if (this.view !== view) return
       this.view = undefined
-      this.show(undefined)
+      // VS Code does this to move the view to another side bar, too: a
+      // build, or a result not read yet, waits for the new one.
+      if (this.folder && (this.live || this.unseen)) this.detach(this.folder)
+      else this.show(undefined)
     })
-    this.show(this.editor.activeProject())
+    const target = projectToShow(this.folder, this.live, this.unseen, this.editor.activeProject())
+    if (target && target === this.folder) void this.reattach(target)
+    else this.show(target)
+  }
+
+  /** The view is gone, but its project's backend stays held. */
+  private detach(folder: string) {
+    this.showing++
+    this.bridge?.dispose()
+    this.bridge = undefined
+    // In case it doesn't come back: the build's work so far.
+    void this.save(folder)
+  }
+
+  /** Shows the project already held in a new view. */
+  private async reattach(folder: string) {
+    this.setTitle(folder)
+    this.connect(folder)
+    await this.render(folder, ++this.showing)
+  }
+
+  /** Whether the backend has work for a folder that model.json doesn't. */
+  private async holdsWork(folder: string): Promise<boolean> {
+    if (folder !== this.folder) return false
+    if (this.live) return true
+    try {
+      const graph = await this.graph(folder)
+      // A backend just started has no project yet.
+      return graph.dirty && !!graph.project_path
+    } catch {
+      return false
+    }
   }
 
   dispose() {
@@ -114,12 +148,24 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
     if (folder) void this.open(folder, showing)
     if (last) void this.letGo(last, lastHold)
     if (!this.view) return
-    // Not its description: VS Code hides that when a container has one view.
-    this.view.title = folder ? `Agent (${path.basename(folder)})` : 'Agent'
+    this.setTitle(folder)
     if (!folder) {
       this.view.webview.options = { enableCommandUris: ['modelmaker.openProject', 'modelmaker.newProject'] }
       this.view.webview.html = emptyHtml()
     }
+  }
+
+  private setTitle(folder: string | undefined) {
+    // Not its description: VS Code hides that when a container has one view.
+    if (this.view) this.view.title = folder ? `Agent (${path.basename(folder)})` : 'Agent'
+  }
+
+  private connect(folder: string) {
+    if (!this.view) return
+    this.bridge = attachBridge(this.view.webview, folder, {
+      onSaved: () => {},
+      onPost: (name, data) => this.fromPage(folder, name, data),
+    })
   }
 
   private async open(folder: string, showing: number) {
@@ -130,10 +176,7 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
       () => false,
     )
     if (!view) return
-    this.bridge = attachBridge(view.webview, folder, {
-      onSaved: () => {},
-      onPost: (name, data) => this.fromPage(folder, name, data),
-    })
+    this.connect(folder)
     view.webview.html = loadingHtml(`Starting the Model-Maker backend for ${path.basename(folder)}…`)
     try {
       await backend
@@ -180,7 +223,7 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
     try {
       if (!this.editor.isOpen(folder)) {
         const backend = await this.backends.acquire(folder).finally(() => this.backends.release(folder))
-        const graph = await backend.json<{ dirty: boolean; project_path: string | null }>('/graph')
+        const graph = await this.graph(folder)
         if (graph.dirty && graph.project_path) await backend.json('/project/save', { method: 'POST', body: {} })
       }
       return true
@@ -188,6 +231,11 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
       this.log.appendLine(`[${path.basename(folder)}] couldn't save after the build: ${e instanceof Error ? e.message : e}`)
       return false
     }
+  }
+
+  private async graph(folder: string) {
+    const backend = await this.backends.acquire(folder).finally(() => this.backends.release(folder))
+    return backend.json<{ dirty: boolean; project_path: string | null }>('/graph')
   }
 
   /** A build ended with its canvas closed. */

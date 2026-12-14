@@ -57,7 +57,8 @@ button and **Model-Maker: Open Agent** open it too.
 
 The view follows the canvas you're on. While a build isn't over it stays on
 that build's project, also when you close its canvas, and the view's badge
-says when it's waiting for you. Drag the view to the secondary side bar to
+says when it's waiting for you. If you switch the view to another project,
+keep the building project's canvas open: closing it then stops the build. Drag the view to the secondary side bar to
 have it on the right, next to your other chats.
 
 It runs on Copilot when that's signed in, or on a provider from the

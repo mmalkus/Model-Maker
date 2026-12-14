@@ -11,7 +11,7 @@ const A = path.resolve('/projects/a')
 const B = path.resolve('/projects/b')
 const settle = () => new Promise((r) => setTimeout(r, 5))
 
-function setUp({ failing = [] as string[] } = {}) {
+function setUp({ failing = [] as string[], saveFails = false } = {}) {
   const changed = new EventEmitter<void>()
   const restarted = new EventEmitter<string>()
   const open = new Set<string>()
@@ -19,6 +19,8 @@ function setUp({ failing = [] as string[] } = {}) {
   const toPage: Array<{ name: string; data: unknown }> = []
   const calls: string[] = []
   const refs = new Map<string, number>()
+  let dirty = true
+  let disposeView: () => void = () => {}
   let front: string | undefined
   let fromPage: (msg: unknown) => void = () => {}
   let port = 5000
@@ -32,7 +34,7 @@ function setUp({ failing = [] as string[] } = {}) {
       if (open.has(f)) toCanvas.push(`${path.basename(f)}:${name}`)
       return open.has(f)
     },
-  } as Record<string, unknown> & { hasLiveBuild?: (f: string) => boolean }
+  } as Record<string, unknown> & { holdsWork?: (f: string) => Promise<boolean> }
   const backends = {
     onDidRestart: restarted.event,
     acquire: async (f: string) => {
@@ -44,7 +46,11 @@ function setUp({ failing = [] as string[] } = {}) {
         stopped: false,
         json: async (p: string) => {
           calls.push(`${path.basename(f)}:${p}`)
-          return { dirty: true, project_path: f }
+          if (p === '/project/save') {
+            if (saveFails) throw new Error('disk full')
+            dirty = false
+          }
+          return { dirty, project_path: f }
         },
       }
     },
@@ -53,7 +59,10 @@ function setUp({ failing = [] as string[] } = {}) {
   const view = {
     title: undefined as string | undefined,
     badge: undefined as unknown,
-    onDidDispose: () => ({ dispose: () => {} }),
+    onDidDispose: (fn: () => void) => {
+      disposeView = fn
+      return { dispose: () => {} }
+    },
     webview: {
       html: '',
       options: {},
@@ -73,6 +82,15 @@ function setUp({ failing = [] as string[] } = {}) {
     start: async (f?: string) => {
       if (f) open.add(f)
       front = f
+      agent.resolveWebviewView(view as never)
+      await settle()
+    },
+    /** What VS Code does when the view goes to another side bar. */
+    move: async () => {
+      disposeView()
+      await settle()
+      view.title = undefined
+      view.webview.html = ''
       agent.resolveWebviewView(view as never)
       await settle()
     },
@@ -154,7 +172,7 @@ test("closing the canvas mid-build saves when the build ends, and keeps its resu
   await t.post('buildState', building)
   await t.close(A)
   assert.equal(t.refs.get(A), 1)
-  assert.equal(t.editor.hasLiveBuild!(A), true, 'a reopened canvas must not reload the project')
+  assert.equal(await t.editor.holdsWork!(A), true, 'a reopened canvas must not reload the project')
   // Switching away would stop the build: asked, and declined.
   answers.push(undefined)
   await t.post('switchProject')
@@ -163,8 +181,51 @@ test("closing the canvas mid-build saves when the build ends, and keeps its resu
   assert.deepEqual(t.calls, ['a:/graph', 'a:/project/save'])
   assert.equal(t.view.title, 'Agent (a)', 'the result is still there to read')
   assert.equal(t.refs.get(A), 1)
-  assert.equal(t.editor.hasLiveBuild!(A), false)
+  assert.equal(await t.editor.holdsWork!(A), false)
   await t.bringToFront(B)
+  assert.deepEqual([t.view.title, t.refs.get(A), t.refs.get(B)], ['Agent (b)', 0, 1])
+})
+
+test("a build that couldn't be saved isn't reloaded over when its canvas opens", async () => {
+  const t = setUp({ saveFails: true })
+  await t.start(A)
+  await t.post('buildState', building)
+  await t.close(A)
+  await t.post('buildState', over)
+  assert.ok(t.calls.includes('a:/project/save'))
+  assert.equal(await t.editor.holdsWork!(A), true)
+  assert.equal(await t.editor.holdsWork!(B), false)
+  assert.equal(t.refs.get(A), 1)
+})
+
+test('moving the view keeps a build whose canvas is closed', async () => {
+  const t = setUp()
+  await t.start(A)
+  await t.post('buildState', building)
+  await t.close(A, B)
+  await t.move()
+  assert.equal(t.refs.get(A), 1, 'its backend is still held')
+  assert.ok(t.calls.includes('a:/project/save'), 'saved in case the view never returns')
+  assert.equal(t.view.title, 'Agent (a)')
+  assert.match(t.view.webview.html, /"view":"agent"/)
+  assert.equal(await t.editor.holdsWork!(A), true)
+  // The new page is heard, and the backend let go of once.
+  await t.post('buildState', building)
+  await t.post('buildState', over)
+  await t.bringToFront(B)
+  assert.deepEqual([t.view.title, t.refs.get(A), t.refs.get(B)], ['Agent (b)', 0, 1])
+})
+
+test('moving the view keeps a result not read yet, and an idle one follows the canvas', async () => {
+  const t = setUp()
+  await t.start(A)
+  await t.post('buildState', building)
+  await t.close(A)
+  await t.post('buildState', over)
+  await t.move()
+  assert.deepEqual([t.view.title, t.refs.get(A)], ['Agent (a)', 1])
+  await t.bringToFront(B)
+  await t.move()
   assert.deepEqual([t.view.title, t.refs.get(A), t.refs.get(B)], ['Agent (b)', 0, 1])
 })
 

@@ -491,6 +491,46 @@ def test_a_planned_fit_keeps_what_the_user_wants_in(prepared):
     assert len(fit["next"]) == 1 and fit["next"][0].startswith("noise: not significant"), fit["next"]
 
 
+def test_a_kept_drivers_hint_leaves_the_fits_other_hints():
+    from modelmaker.agent.hint_rules import kept_hints
+
+    fit = _fit({"a_tm": 1.0, "b_tm": 1.0}, {"a_tm": 0.001, "b_tm": 0.6})
+    fit["model"]["converged"] = False
+    hints = decision_hints("lgd_regression", fit) + ["out is large"]
+    assert any(h.startswith("Drop b_tm") for h in hints)
+    kept = kept_hints("lgd_regression", fit, hints)
+    assert len(kept) == 3, kept
+    assert kept[0].startswith("b_tm: not significant") and "didn't converge" in kept[1] and kept[2] == "out is large"
+    # Nothing unsound: the hints stay as they are.
+    sound = _fit({"a_tm": 1.0}, {"a_tm": 0.001})
+    assert kept_hints("lgd_regression", sound, ["x"]) == ["x"]
+
+
+def test_a_step_without_a_ref_gets_the_plans_problems(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    steps = _noisy_steps(anchor)
+    del steps[1]["ref"], steps[1]["keep"]
+    error = b.call_tool("plan_stage", {"steps": steps})["error"]
+    assert "ref must be unique" in error and "set `keep`" in error, error
+
+
+def test_a_library_copy_of_a_fit_must_say_what_to_keep(prepared, monkeypatch):
+    import dataclasses
+
+    from modelmaker.agent import catalogue
+
+    session, anchor = prepared
+    b = staged(session, anchor)
+    lookup = catalogue.lookup
+    mine = dataclasses.replace(lookup("logistic_regression"), id="my_fit")
+    monkeypatch.setattr(catalogue, "lookup", lambda c, lib=True: mine if c == "my_fit" else lookup(c, lib))
+    steps = _noisy_steps(anchor)
+    steps[1]["category"] = "my_fit"
+    del steps[1]["keep"]
+    assert "f2: set `keep`" in b.call_tool("plan_stage", {"steps": steps})["error"]
+
+
 def test_a_refitted_step_must_say_which_drivers_are_the_users(prepared):
     session, anchor = prepared
     b = staged(session, anchor)

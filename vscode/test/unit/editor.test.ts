@@ -74,6 +74,24 @@ test('a render for a backend restarted meanwhile neither shows nor publishes it'
   assert.doesNotMatch(panel.webview.html, /60071/)
 })
 
+test('opening a canvas loads the project, unless the backend holds work the file lacks', async () => {
+  const folder = path.resolve('/projects/pd')
+  for (const holds of [false, true]) {
+    const calls: string[] = []
+    let held = 0
+    const backend = { ...fakeBackend(50100), json: async (p: string) => (calls.push(p), {}) }
+    const backends = { onDidRestart: new EventEmitter<string>().event, acquire: async () => (held++, backend), release: () => {} }
+    const context = { subscriptions: [] as unknown[], extensionUri: { fsPath: '/ext' } }
+    const editor = new ModelEditorProvider(context as never, backends as never, { appendLine: () => {} } as never)
+    editor.holdsWork = async () => {
+      assert.equal(held, 1, 'asked with the backend held')
+      return holds
+    }
+    await editor.resolveCustomEditor({ uri: { fsPath: path.join(folder, 'model.json') } } as never, fakePanel() as never)
+    assert.deepEqual(calls, holds ? [] : ['/project/load'])
+  }
+})
+
 test('restart(which) restarts only the backends it picks', async () => {
   const relay = {}
   const environments = {}
