@@ -3,8 +3,9 @@ this result means and what to do next" notes added to run_to's report
 when a block that the build has to judge ran green -- data checks,
 feature screens, fits, discrimination, stability and calibration tests.
 
-They move judgement out of the model and into code, for small models
-that call tools reliably but read a statistics table poorly. A hint is a
+They move judgement out of the model and into code, so every build
+checks its results and refits where it should. On by default; Settings >
+AI builder turns them off. A hint is a
 suggestion, not a guard: the model may depart from one with a reason
 (note_deviation). The thresholds are the usual credit-risk rules of
 thumb; they are the modelling policy a hinted build follows, so they're
@@ -22,6 +23,8 @@ artifact carries no statistics to judge it by."""
 from __future__ import annotations
 
 from typing import Any
+
+import polars as pl
 
 from ..packet import ColumnRole, DataFramePacket
 from ..run_worker import frame_bytes
@@ -48,9 +51,11 @@ LARGE_TABLE_BYTES = 2 * 1024**3
 USELESS_IV = 0.02
 SUSPICIOUS_IV = 0.5
 # Continuous target: a binned feature explaining less than this share of
-# the target's variance isn't worth a model slot.
-WEAK_R2 = 0.005
+# the target's variance isn't worth a model slot: on a few hundred
+# defaults, a handful of bins explains a percent or so by chance.
+WEAK_R2 = 0.02
 HIGH_CORRELATION = 0.7  # |Pearson r| of a redundant pair
+DUPLICATE_CORRELATION = 0.999  # |r| at which two features are one, and a fit can't tell them apart
 HIGH_VIF = 10.0  # variance-inflation factor of a redundant feature
 THIN_PERIOD = 30  # rows in a period below which its rate is noise
 IMMATURE_LAST_PERIOD = 0.5  # last period's rows vs. the median period's
@@ -121,6 +126,25 @@ def id_column(packet: Any) -> str | None:
     return next(
         (n for n, m in packet.schema_meta.items() if m.role == ColumnRole.ID and n in packet.data.columns), None
     )
+
+
+OVERLAP_ROWS = 100_000  # rows the overlap check reads, at most
+
+
+def overlapping(packet: Any, features: list[str], at_least: float = HIGH_CORRELATION) -> list[tuple[str, str]]:
+    """Pairs of numeric `features` whose |correlation| is `at_least` this."""
+    if not isinstance(packet, DataFramePacket) or not isinstance(packet.data, pl.DataFrame):
+        return []
+    schema = packet.data.schema
+    cols = [f for f in features if f in schema and schema[f].is_numeric()]
+    pairs = [(a, b) for i, a in enumerate(cols) for b in cols[i + 1 :]]
+    if not pairs:
+        return []
+    df = packet.data.select(cols)
+    if df.height > OVERLAP_ROWS:
+        df = df.gather_every(df.height // OVERLAP_ROWS + 1)
+    r = df.select(pl.corr(a, b).alias(str(i)) for i, (a, b) in enumerate(pairs)).row(0)
+    return [pair for pair, value in zip(pairs, r) if num(value) and abs(value) >= at_least]
 
 
 def human_bytes(n: float) -> str:

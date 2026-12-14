@@ -234,7 +234,7 @@ BLOCKS = {
             {"key": "floor", "label": "Floor", "kind": "number", "step": 0.05},
             {"key": "cap", "label": "Cap", "kind": "number", "step": 0.05},
         ],
-        "meta": {"roles": [{"column": "lgd", "role": "target", "if_taken": "feature"}]},
+        "meta": {"roles": [{"column": "lgd", "role": "target", "if_taken": "feature", "displaced_if_constant": "unassigned"}]},
         "hints": "computed_lgd",
     },
     "compute_ccf": {
@@ -265,7 +265,7 @@ BLOCKS = {
         "meta": {
             "roles": [
                 {"column": "undrawn_at_reference", "role": "feature"},
-                {"column": "ccf", "role": "target", "if_taken": "feature"},
+                {"column": "ccf", "role": "target", "if_taken": "feature", "displaced_if_constant": "unassigned"},
             ],
         },
         "hints": "computed_ccf",

@@ -24,8 +24,9 @@ is a graph of blocks connected by wires, arranged in horizontal lanes (one \
 per modelling phase, e.g. Data prep, Feature engineering, Estimation, \
 Validation). You work only through the tools you are given.
 
-The user has prepared the data: the **anchor** blocks are where you build \
-from. Ground rules, enforced by the tools:
+{data_rule}
+
+Ground rules, enforced by the tools:
 - You see schemas and summary statistics, never data rows. Don't ask for rows. \
 The exception is statistics tables -- outputs with one row per feature, bin, \
 grade, period or sample, such as fit_binning's summary and bins or \
@@ -77,6 +78,34 @@ and test.
 - For LGD: discount_recoveries -> compute_lgd (tags lgd as the target); for \
 CCF: compute_ccf -> lgd_regression -> compute_ead. Report compare_samples \
 (train/test/OOT side by side) and, for a rating scale, grade_backtest."""
+
+DATA_PREPARED = """The user has prepared the data: the **anchor** blocks are where you build \
+from. Add sample data (tag `sample_data`) only if the user asks for it, never \
+in place of data that's missing or unsuitable: ask about that."""
+
+DATA_SAMPLE = """The user selected no data, so you build on **sample data** you add yourself \
+at the start of the first stage:
+- demo_credit_data, when the goal is retail PD, LGD or CCF. One row per \
+facility, measured at reference_date (the dates are text). Its target for PD \
+is default_flag, its id application_id. default_date, balance_at_default, \
+recovery_amount, workout_cost, workout_months and cure_flag are only known \
+after a default: for a PD model, tag them `excluded`.
+{custom_sample}
+If the goal names data of the user's own (a file, a table, a portfolio), \
+don't imitate it: say in `questions` that they need to add and select it.
+Add it before planning the rest of that stage: add_block (or \
+create_library_block), run_to it, tag its target, id and date columns and \
+any post-outcome column in one set_column_role call, run_to it again, then \
+plan_stage the other steps wired from its block id. Say \
+in the plan's assumptions and in the report that the data is synthetic, and \
+draw no conclusions from it about a real portfolio."""
+
+SAMPLE_CUSTOM = """- Otherwise (another product, a monthly panel, a planted data problem to \
+test against): a custom step with no inputs, written with \
+create_library_block(inputs: []). Give it `n_rows` (a few thousand by \
+default) and `seed` parameters, build the target from the features plus noise \
+so there's a signal to find, and say in its docstring how. It generates its \
+rows; it can't read any."""
 
 CUSTOM_CONTRACT = """New block contract (create_library_block / update_library_block):
 - Exactly one public top-level Python function -- the block, named in \
@@ -150,37 +179,56 @@ BUILD_INSTRUCTIONS = """## Your job now: build the approved outline, one stage a
 For the current stage:
 1. Look at what you're building on (get_output_summary on the earlier \
 stages' outputs; describe_block_type for a block's params) and call \
-plan_stage with this stage's steps: category, inputs wired from this \
-stage's step refs or existing block ids (blocks built in earlier stages \
-included), key params (feature lists, bins, split settings) chosen from the \
+plan_stage with this stage's steps: category, inputs wired from step refs \
+(of this stage or an earlier one) or existing block ids, key params (feature lists, bins, split settings) chosen from the \
 results so far, and a short `why` each. Step refs are unique across the \
 build: prefix them with the stage key (e.g. est1, est2).
 2. plan_stage builds the plan for you: it adds each step, wires it and runs \
 it, in order, and returns each step's status and outputs. Check them -- the \
 columns and row counts, a metric in a sane range; get_output_summary for \
 the statistics.
-3. If a step failed, read its error, fix it (set_params{update_tool}, or \
-plan_stage again with changed steps) and call build_stage to build the rest. \
-After 3 failures of one block, ask_user.{custom_steps}
+3. If a step failed, read its error and call plan_stage with that step \
+corrected and the steps after it (or fix it with set_params{update_tool}, then \
+build_stage). After 3 failures of one block, ask_user.{custom_steps}
 4. When the stage is built and green, call complete_stage with a short \
-Markdown summary: what you built, the headline numbers, and the decisions \
-you made from them. Then end your turn: the user reviews the stage, and you \
+Markdown summary (what you built, the headline numbers, the decisions you \
+made from them) and the handover for the later stages: `decisions`, \
+`rejected` and `open_points`, each with its reason. Then end your turn: the user reviews the stage, and you \
 are resumed with the next one (or with their changes to this one).
 
 Every tool call is a round trip that re-sends this whole conversation, so \
-don't spend calls on things you already know: plan a stage in one \
-plan_stage call, and skip get_graph unless you've lost track of block ids.
+make few, large ones:
+- Plan a stage in one plan_stage call, or two when the later steps depend on \
+what the first ones show (e.g. which features survive the binning).
+- To add blocks, or change several, call plan_stage with just the new and \
+changed steps: it adds, wires, sets and runs them together. add_block, \
+connect and run_to one at a time are for what a plan can't do.
+- Make calls that don't need each other's results in the same turn.
+- A step's ref works wherever a block id does, so don't look ids up, and \
+skip get_graph unless you've lost track of the graph.
+- If the same error comes back after two different fixes, the cause is \
+elsewhere: work round it or ask_user rather than trying variations.
 
-Small deviations from the stage plan are fine -- add_block (with \
-plan_step), connect and run_to are there for them -- record each with \
+Choosing a model's drivers:
+- Start from every candidate that passes the univariate screen (IV or binned \
+R^2 of about 0.02 or more), not only the strongest few: a driver that looks \
+weak on its own can add to the others.
+- Where several drivers carry the same information, keep one of them.
+{refit_rule}
+- Leave apply_binning's `output` out: it picks WoE for a default flag and the \
+bin's target mean (`_tm` columns) for an LGD or CCF.
+- Choose on the training sample only. Test results are for reporting.
+
+Small deviations from the stage plan are fine: record each with \
 note_deviation. Structural changes to the approved outline (dropping a stage, \
 a different model family) and any change to a user block the outline didn't \
 list need ask_user.
 
 Show the key results on the canvas with display blocks (tag `output`): \
 display_kpi for a headline number (a total RWA, a Gini, an average PD; set \
-`column`, `agg` and `label`) and display_table for a small results table \
-(a per-grade summary, a one-row capital total). Wire each to the block that \
+`column`, `agg` and `label`; its input port is `value`) and display_table \
+for a small results table (a per-grade summary, a one-row capital total; \
+its input port is `df`). Wire each to the block that \
 produces the result, as the last steps of that stage.
 
 The build is running on {sample_note}. On the last stage, instead of \
@@ -206,6 +254,13 @@ stage's results.
 validator should look at.
 Only numbers you have seen in tool results, as everywhere."""
 
+
+REFIT_APP = """- Give the fit step all of them: plan_stage drops the worst driver (wrong \
+sign, or not significant) and refits, one at a time, until the rest are sound. \
+Its `refits` says what went and why -- put that in your stage summary and the \
+model document. List a driver in the step's `keep` only if the user wants it in."""
+REFIT_SELF = """- After the fit, check the signs and p-values. Drop the worst driver, refit \
+and check again until all that are left are sound; never drop several at once."""
 
 CUSTOM_ON = """- Prefer existing blocks -- the built-ins and the user's library blocks \
 (tag `library`). Only create a new block when none of them does the job \
@@ -273,7 +328,9 @@ def _large_data_note(build: AgentBuild) -> str | None:
 
 
 def _common(build: AgentBuild) -> str:
-    common = COMMON.replace("{custom_rule}", CUSTOM_ON if build.options.allow_new_blocks else CUSTOM_OFF)
+    custom = build.options.allow_new_blocks
+    data = DATA_PREPARED if build.anchors else DATA_SAMPLE.replace("{custom_sample}\n", f"{SAMPLE_CUSTOM}\n" if custom else "")
+    common = COMMON.replace("{custom_rule}", CUSTOM_ON if custom else CUSTOM_OFF).replace("{data_rule}", data)
     note = _large_data_note(build)
     return common if note is None else f"{common}\n\n{note}"
 
@@ -289,9 +346,9 @@ def _anchor_context(build: AgentBuild) -> str:
         block = graph.blocks.get(bid)
         if block is None:
             continue
-        ports = ", ".join(f"{p.name}:{p.type}" for p in block.outputs)
-        lines.append(f"- {block.name} (id {bid}, {block.category}) -> {ports}")
-    return "\n".join(lines) or "- (none)"
+        ports = ", ".join(f"{p.name!r} ({p.type})" for p in block.outputs)
+        lines.append(f"- {block.name} (id {bid}, {block.category}); output port: {ports}")
+    return "\n".join(lines) or "- (none: start from sample data)"
 
 
 def _catalogue_context(compact: bool = False, include_library: bool = True) -> str:
@@ -346,7 +403,8 @@ def plan_system(build: AgentBuild, compact: bool = False) -> str:
 def plan_prompt(build: AgentBuild) -> str:
     return (
         f"Goal: {build.goal}\n\nAnchor blocks to build from:\n{_anchor_context(build)}"
-        f"{_preflight_context(build)}\n\nStart by looking at the graph and the anchors' outputs."
+        f"{_preflight_context(build)}\n\nStart by looking at the graph"
+        + (" and the anchors' outputs." if build.anchors else ".")
     )
 
 
@@ -386,6 +444,7 @@ def build_system(build: AgentBuild, compact: bool = False) -> str:
                 sample_note=sample_note,
                 update_tool=" / update_library_block" if build.options.allow_new_blocks else "",
                 custom_steps=CUSTOM_STEPS if build.options.allow_new_blocks else "",
+                refit_rule=REFIT_APP if build.options.decision_hints else REFIT_SELF,
             ),
             *([HINTS_RULE] if build.options.decision_hints else []),
             _catalogue_context(compact=True, include_library=build.options.use_library_blocks),
@@ -502,6 +561,8 @@ def block_docs(categories: list[str]) -> str:
                 item += " (required)"
             elif "default" in p:
                 item += f" = {json.dumps(p['default'])}"
+            if p.get("options"):
+                item += f" (one of {', '.join(map(str, p['options']))})"
             if p.get("auto_fills_from_role"):
                 item += f" (auto-fills from the {p['auto_fills_from_role']} role)"
             params.append(item)
@@ -509,12 +570,20 @@ def block_docs(categories: list[str]) -> str:
     return "\n\n".join(out)
 
 
-DECISION_SUMMARY_CHARS = 1_200  # each earlier stage's summary, at most
+DECISION_SUMMARY_CHARS = 2_500  # each earlier stage's summary, at most
+HANDOVER_TITLES = {"decisions": "Decided", "rejected": "Ruled out", "open_points": "Still open"}
+
+
+def _handover(stage: dict[str, Any]) -> str:
+    """A stage's handover (complete_stage), whole: it's what the summary's
+    cut must not lose."""
+    given = stage.get("handover") or {}
+    return "\n".join(f"{title}:\n" + "\n".join(f"- {p}" for p in given[key]) for key, title in HANDOVER_TITLES.items() if given.get(key))
 
 
 def decisions_so_far(build: AgentBuild) -> str:
     """What the earlier stages decided, for a stage that starts in a fresh
-    conversation (BuildOptions.small_context): their summaries, the user's
+    conversation (BuildOptions.small_context): their summaries and handovers, the user's
     answers and feedback, deviations and concerns. Empty on the first
     stage."""
     lines: list[str] = []
@@ -523,6 +592,8 @@ def decisions_so_far(build: AgentBuild) -> str:
             text = st["summary"].strip()
             if len(text) > DECISION_SUMMARY_CHARS:
                 text = text[:DECISION_SUMMARY_CHARS].rstrip() + " ..."
+            if handover := _handover(st):
+                text += f"\n{handover}"
             lines.append(f"### Stage {st['name']!r} ({st['status']})\n{text}")
     said = []
     for u in build.user_inputs:
@@ -543,7 +614,10 @@ def decisions_so_far(build: AgentBuild) -> str:
     return "\n\n".join(lines)
 
 
-def stage_prompt(build: AgentBuild) -> str:
+def stage_prompt(build: AgentBuild, continued: bool = False) -> str:
+    """Opens a stage. `continued`: in a conversation that still holds the
+    earlier stages whole, so what they built isn't listed again -- the list
+    grows with the model, and every later call re-sends it."""
     stage = build.current_stage
     n = len(build.stages)
     then = (
@@ -553,7 +627,9 @@ def stage_prompt(build: AgentBuild) -> str:
     )
     parts = [
         f"Stage {build.stage_index + 1} of {n}: {stage['name']} (key {stage['key']!r}).\nGoal: {stage['goal']}",
-        f"Built so far (current outputs):\n{built_so_far(build)}",
+        "The blocks built so far and their outputs are in the earlier results: wire from them by step ref or block id."
+        if continued
+        else f"Built so far (current outputs):\n{built_so_far(build)}",
     ]
     if build.options.small_context:
         decided = decisions_so_far(build)
@@ -568,7 +644,7 @@ def stage_prompt(build: AgentBuild) -> str:
             f"list_block_types the rest of the registry):\n\n{docs}"
         )
     parts.append(
-        "You don't need get_graph or get_output_summary for anything listed above. Plan the stage with "
+        "You don't need get_graph or get_output_summary for anything shown above. Plan the stage with "
         f"plan_stage, which builds it, and check the results. {then}"
     )
     return "\n\n".join(parts)
@@ -578,8 +654,8 @@ def stage_feedback_prompt(build: AgentBuild, feedback: str) -> str:
     stage = build.current_stage
     return (
         f"The user reviewed stage {stage['name']!r} and wants changes:\n\n{feedback}\n\n"
-        "Make them (call plan_stage again if the steps change), check the results, then call complete_stage "
-        "again with an updated summary and end your turn."
+        "Make them (plan_stage with the new and changed steps), check the results, then call complete_stage "
+        "again with an updated summary and handover, and end your turn."
     )
 
 

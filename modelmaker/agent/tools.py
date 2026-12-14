@@ -6,6 +6,7 @@ or provider is driving. See /agent-builder-proposal.md §5-§6."""
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from ..runslot import RunBusy, RunFailed
 from ..session import new_id, wire_is_valid
 from . import catalogue, leakage
 from .build import AWAITING_APPROVAL, AWAITING_INPUT, BUILDING, PLANNING, STAGE_ACTIVE, STAGE_DONE, STAGE_SKIPPED, AgentBuild, ToolError
+from .hint_rules import REFITTED, duplicated, next_drop
 from .hints import decision_hints, size_hints
 from .layout import Placer, next_lane_order
 
@@ -572,7 +574,7 @@ _STEP_SCHEMA = {
     "type": "object",
     "properties": {
         "ref": {"type": "string", "description": "Plan-local id, e.g. s1 -- unique across the whole build."},
-        "category": {"type": "string", "description": "A registry category, or 'custom'."},
+        "category": {"type": "string", "description": "The block's own name, e.g. train_test_split (not its tag, e.g. sampling), or 'custom'."},
         "instruction": {"type": "string", "description": "For custom steps: what the code will do."},
         "lane": {"type": "string", "description": "A stage key or an existing lane id. Defaults to this stage's lane."},
         "name": _STR,
@@ -582,13 +584,18 @@ _STEP_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "port": _STR,
-                    "from": {"type": "string", "description": "A step ref of this stage or an existing block id."},
+                    "from": {"type": "string", "description": "The ref of a step (of this call, or one already built, in any stage) or an existing block id."},
                     "from_port": _STR,
                 },
                 "required": ["port", "from", "from_port"],
             },
         },
         "params": {"type": "object"},
+        "keep": {
+            "type": "array",
+            "items": _STR,
+            "description": "For a regression fit: features the app must not drop when it refits (see plan_stage).",
+        },
         "why": _STR,
     },
     "required": ["ref", "category", "name", "inputs", "why"],
@@ -646,10 +653,13 @@ def validate_plan(b: AgentBuild, plan: dict[str, Any]) -> list[str]:
 
 def validate_steps(b: AgentBuild, steps: list[dict[str, Any]]) -> list[str]:
     """One stage's steps: real categories and ports, lanes that exist (or a
-    stage key), inputs from an earlier step of this stage or an existing
-    block, refs unique across the whole build. Fills in a missing lane
-    with the current stage's."""
+    stage key), inputs from an earlier step of this call, a step already
+    built (in any stage) or an existing block, refs unique across the
+    whole build. Fills in a missing lane with the current stage's, and the
+    block id for an input naming a step built earlier."""
     graph = b.session.graph
+    built = _step_blocks(b)
+    listed = {step.get("ref") for step in steps}
     errors: list[str] = []
     stage = b.current_stage
     stage_keys = {st["key"] for st in b.stages}
@@ -685,6 +695,8 @@ def validate_steps(b: AgentBuild, steps: list[dict[str, Any]]) -> list[str]:
         in_ports, _ = _step_ports(step)
         for inp in step.get("inputs") or []:
             src = inp.get("from")
+            if src not in listed and src not in graph.blocks and src in built:
+                src = inp["from"] = built[src]
             if src in refs:
                 src_step = refs[src]
                 valid_src = src_step.get("category") == "custom" or catalogue.lookup(src_step.get("category"), _lib(b)) is not None
@@ -692,10 +704,13 @@ def validate_steps(b: AgentBuild, steps: list[dict[str, Any]]) -> list[str]:
             elif src in graph.blocks:
                 src_out = {p.name: p.type for p in graph.blocks[src].outputs}
             elif src in taken:
-                errors.append(f"{where}: {src!r} is an earlier stage's step -- wire from the block it built (by block id)")
+                errors.append(f"{where}: {src!r} is an earlier stage's step whose block isn't there any more")
+                continue
+            elif src in listed:
+                errors.append(f"{where}: {src!r} comes later in this plan -- list it before the steps that use it")
                 continue
             else:
-                errors.append(f"{where}: input from {src!r} is neither an earlier step ref nor an existing block id")
+                errors.append(f"{where}: input from {src!r} is neither a step ref nor an existing block id")
                 continue
             if src_out is not None and inp.get("from_port") not in src_out:
                 errors.append(f"{where}: {src!r} has no output port {inp.get('from_port')!r} (has {sorted(src_out)})")
@@ -845,24 +860,51 @@ def _require_active_stage(b: AgentBuild) -> dict[str, Any]:
     "plan_stage",
     "Plan the current stage's blocks, now that you can see what the earlier stages produced -- and, by "
     "default, build them: the app adds each registry step in order, wires it as planned, runs it and "
-    "reports back, stopping at the first step that fails or needs custom code. Steps wire from earlier "
-    "steps of this stage or from existing blocks by id (including blocks built in earlier stages). Call it "
-    "again if the stage's steps change: steps already built are kept (with any changed params applied), new "
-    "ones are built. build=false only plans.",
+    "reports back, stopping at the first step that fails or needs custom code. Steps wire from other steps by "
+    "ref (of this call, or built earlier in any stage) or from existing blocks by id. Call it again to add to or "
+    "change the stage, with only the new and changed steps: a built step listed again gets its changed params "
+    "and inputs applied, and built steps you leave out stay as they are. A logistic_regression or lgd_regression "
+    "step is refitted for you: while a feature has the wrong sign or isn't significant, the app drops the worst one "
+    "and fits again; `refits` lists what it dropped and why, and the features left. build=false only plans.",
     {"steps": {"type": "array", "items": _STEP_SCHEMA}, "build": {"type": "boolean"}},
     ["steps"],
     WRITE,
 )
 def plan_stage(b: AgentBuild, steps: list[dict[str, Any]], build: bool = True) -> dict[str, Any]:
     stage = _require_active_stage(b)
+    # The plan follows later fixes and refits; the logged call must not.
+    steps = copy.deepcopy(steps)
     errors = validate_steps(b, steps)
     if errors:
-        raise ToolError("stage plan has problems, fix and resubmit:\n- " + "\n- ".join(errors))
-    stage["plan"] = {"steps": steps, "layout": layout_steps(b, steps)}
+        raise ToolError("stage plan has problems -- none of this call was planned or built, so fix them and send all its steps again:\n- " + "\n- ".join(errors))
+    kept = _kept_steps(b, stage, steps)
+    still_listed = {s["ref"] for s in kept + steps}
+    dropped = [s["ref"] for s in (stage.get("plan") or {}).get("steps", []) if s["ref"] not in still_listed]
+    stage["plan"] = {"steps": kept + steps, "kept": [s["ref"] for s in kept], "layout": layout_steps(b, kept + steps)}
     b.log("stage", key=stage["key"], name=stage["name"], status="planned", steps=len(steps))
-    if not build:
-        return {"ok": True, "next": "build the steps in order (build_stage, or add_block with plan_step, connect, run_to)"}
-    return _build_stage_plan(b, stage, apply_params=True)
+    if build:
+        out = _build_stage_plan(b, stage, apply_changes=True)
+    else:
+        out = {"ok": True, "next": "build the steps in order (build_stage, or add_block with plan_step, connect, run_to)"}
+    if dropped:
+        out["dropped"] = (
+            f"{', '.join(dropped)}: failed or not built yet, and not in this call, so no longer planned. Still wanted: "
+            "plan_stage with them. A failed one's block is still on the canvas: delete_block it."
+        )
+    return out
+
+
+def _kept_steps(b: AgentBuild, stage: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The steps of the stage's previous plan that a new plan_stage call
+    leaves out but whose blocks stand: still part of the stage. One that
+    failed, or was never built, is taken as given up on."""
+    listed = {s["ref"] for s in steps}
+    built = _step_blocks(b)
+    return [
+        s
+        for s in (stage.get("plan") or {}).get("steps", [])
+        if s["ref"] not in listed and s["ref"] in built and b.session.runner.status(built[s["ref"]]) != "red"
+    ]
 
 
 @tool(
@@ -907,13 +949,77 @@ def _step_blocks(b: AgentBuild) -> dict[str, str]:
     return out
 
 
-def _build_stage_plan(b: AgentBuild, stage: dict[str, Any], apply_params: bool = False) -> dict[str, Any]:
+def with_block_ids(b: AgentBuild, args: dict[str, Any]) -> dict[str, Any]:
+    """A tool call's arguments, with a built step's ref where a block id
+    goes replaced by its block's id."""
+    named = [k for k in ("block", "from_block", "to_block") if isinstance(args.get(k), str) and args[k] not in b.session.graph.blocks]
+    if not named:
+        return args
+    built = _step_blocks(b)
+    return {**args, **{k: built[args[k]] for k in named if args[k] in built}}
+
+
+def _rewire(b: AgentBuild, step: dict[str, Any], bid: str, built: dict[str, str]) -> None:
+    """Connect a step's planned inputs that aren't wired that way yet."""
+    wired = {port: (w.from_block, w.from_port) for port, w in b.session.graph.input_wires(bid).items()}
+    for inp in step.get("inputs") or []:
+        src = built.get(inp["from"], inp["from"])
+        if wired.get(inp["port"]) != (src, inp["from_port"]):
+            connect(b, src, inp["from_port"], bid, inp["port"])
+
+
+def _refit(b: AgentBuild, step: dict[str, Any], bid: str, ran: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Refit a regression until it's sound: while a feature has the wrong
+    sign or isn't significant, drop the worst one (hint_rules.next_drop)
+    and run the block again, the way a modeller would -- here rather than
+    by the model, since each refit would cost it a round trip. The block
+    ends up with the final feature list in its params. Returns the last
+    run and what was dropped, in order."""
+    dropped: list[dict[str, str]] = []
+    block = b.session.graph.blocks[bid]
+    rule = getattr(block.resolve(), "hints", None)
+    if not b.options.decision_hints or rule not in REFITTED:
+        return ran, dropped
+    keep = step.get("keep") or []
+    while True:
+        b.check_stop()
+        if ran["status"] == "green":
+            outputs = {}
+            for port in ("model", "predictions"):
+                try:
+                    outputs[port] = b.current_output(bid, port)[1]
+                except ToolError:
+                    return ran, dropped
+            features = list((outputs["model"] or {}).get("features") or [])
+            drop = next_drop(rule, outputs, keep)
+        elif "singular matrix" in (ran.get("error") or "").lower():
+            # Two features that are the same one: no fit to judge by.
+            features = list(block.params.get("features") or [])
+            wire = b.session.graph.input_wires(bid).get("df")
+            try:
+                data = b.current_output(wire.from_block, wire.from_port)[1] if wire else None
+            except ToolError:
+                data = None
+            drop = duplicated(data, features, keep)
+        else:
+            return ran, dropped
+        if drop is None or drop[0] not in features or len(features) < 2:
+            return ran, dropped
+        set_params(b, bid, {"features": [f for f in features if f != drop[0]]})
+        dropped.append({"feature": drop[0], "why": drop[1]})
+        ran = run_to(b, bid)
+
+
+def _build_stage_plan(b: AgentBuild, stage: dict[str, Any], apply_changes: bool = False) -> dict[str, Any]:
     """Build the stage's plan in order -- the same add_block / connect /
     run_to a model would call, in one tool call instead of three or four
     per step. Each step's outcome is logged as a `step` event and reported
     back briefly; the first failure (or custom step) stops the run and
-    hands back to the model. `apply_params` (a re-plan): a built step whose
-    planned params changed gets them set."""
+    hands back to the model. `apply_changes` (a re-plan): a built step whose
+    planned params or inputs changed gets them set. Steps kept from an
+    earlier plan_stage call come last, only to re-run any the new ones
+    made stale: they aren't added back if deleted, nor reported if
+    nothing happened to them."""
     built = _step_blocks(b)
     report: list[dict[str, Any]] = []
 
@@ -922,11 +1028,14 @@ def _build_stage_plan(b: AgentBuild, stage: dict[str, Any], apply_params: bool =
         b.log("step", ref=entry["ref"], block=entry.get("block"), status=entry["status"], error=entry.get("error"))
         return {"ok": False, "stopped_at": entry["ref"], "steps": report, **extra}
 
-    for step in stage["plan"]["steps"]:
+    kept = set(stage["plan"].get("kept") or [])
+    for step in sorted(stage["plan"]["steps"], key=lambda s: s["ref"] in kept):
         b.check_stop()
         ref = step["ref"]
         entry: dict[str, Any] = {"ref": ref}
         bid = built.get(ref)
+        if ref in kept and (bid is None or b.session.runner.status(bid) == "green"):
+            continue
         if bid is None:
             if step["category"] == "custom":
                 entry["status"] = "needs_code"
@@ -941,28 +1050,31 @@ def _build_stage_plan(b: AgentBuild, stage: dict[str, Any], apply_params: bool =
                 entry["block"] = bid
                 if added.get("warning"):
                     entry["warning"] = added["warning"]
-                for inp in step.get("inputs") or []:
-                    connect(b, built.get(inp["from"], inp["from"]), inp["from_port"], bid, inp["port"])
+                _rewire(b, step, bid, built)
             except ToolError as e:
                 entry.update(status="error", error=str(e))
                 return stop(entry, next="fix it (set_params / connect / delete_block), then call build_stage")
         entry["block"] = bid
         block = b.session.graph.blocks[bid]
-        changed = {k: v for k, v in (step.get("params") or {}).items() if block.params.get(k) != v}
-        if apply_params and changed:
-            # A re-plan changed a built step's params: apply them.
+        if apply_changes and ref not in kept:
+            # A re-plan may have changed a built step's params or inputs.
+            changed = {k: v for k, v in (step.get("params") or {}).items() if block.params.get(k) != v}
             try:
-                set_params(b, bid, changed)
+                if changed:
+                    set_params(b, bid, changed)
+                _rewire(b, step, bid, built)
             except ToolError as e:
                 entry.update(status="error", error=str(e))
-                return stop(entry, next="fix the step's params, then call plan_stage again")
+                return stop(entry, next="fix the step's params or inputs, then call plan_stage again")
         if b.session.runner.status(bid) != "green":
             try:
-                ran = run_to(b, bid)
+                ran, refits = _refit(b, step, bid, run_to(b, bid))
             except ToolError as e:
                 entry.update(status="error", error=str(e))
                 return stop(entry, next="fix it, then call build_stage")
             entry["status"] = ran["status"]
+            if refits:
+                entry["refits"] = {"dropped": refits, "features": block.params.get("features")}
             if ran["status"] != "green":
                 entry.update({k: ran[k] for k in ("error", "upstream_failures", "must_ask_user") if k in ran})
                 return stop(entry, next="read the error, fix the step (set_params, or plan_stage with changed steps), then call build_stage")
@@ -972,7 +1084,8 @@ def _build_stage_plan(b: AgentBuild, stage: dict[str, Any], apply_params: bool =
         else:
             entry["status"] = "green"
         report.append(entry)
-        b.log("step", ref=ref, block=bid, status=entry["status"])
+        dropped = (entry.get("refits") or {}).get("dropped")
+        b.log("step", ref=ref, block=bid, status=entry["status"], **({"dropped": dropped} if dropped else {}))
     flag_leaks(b)
     return {
         "ok": True,
@@ -981,17 +1094,36 @@ def _build_stage_plan(b: AgentBuild, stage: dict[str, Any], apply_params: bool =
     }
 
 
+def _points(value: Any) -> list[str]:
+    """A handover list, from a model that may send one string or null."""
+    items = value if isinstance(value, list) else [value]
+    return [text for item in items if item is not None and (text := str(item).strip())]
+
+
 @tool(
     "complete_stage",
     "Report the current stage as built and checked. `summary` is Markdown for the user: what you built and "
     "what the results show (headline numbers, and decisions you made from them, e.g. features dropped for "
-    "low IV). After calling it, end your turn -- the user reviews the stage before the next one starts. On "
-    "the last stage, call finish instead.",
-    {"summary": _STR},
-    ["summary"],
+    "low IV). The other three are the handover: the later stages may see only these of this stage's "
+    "work, so put in what they need and the canvas doesn't show, one short sentence each, with the number "
+    "behind it; an empty list if there's nothing. After calling it, end your turn -- the user reviews the "
+    "stage before the next one starts. On the last stage, call finish instead.",
+    {
+        "summary": _STR,
+        "decisions": {"type": "array", "items": _STR, "description": "What you settled and why, that later stages must keep to."},
+        "rejected": {"type": "array", "items": _STR, "description": "What you tried or ruled out and why, so it isn't tried again."},
+        "open_points": {"type": "array", "items": _STR, "description": "Doubts, caveats and checks still to make."},
+    },
+    ["summary", "decisions", "rejected", "open_points"],
     WRITE,
 )
-def complete_stage(b: AgentBuild, summary: str) -> dict[str, Any]:
+def complete_stage(
+    b: AgentBuild,
+    summary: str,
+    decisions: list[str] | None = None,
+    rejected: list[str] | None = None,
+    open_points: list[str] | None = None,
+) -> dict[str, Any]:
     stage = _require_active_stage(b)
     if b.is_last_stage():
         raise ToolError("this is the last stage -- call finish instead")
@@ -999,6 +1131,11 @@ def complete_stage(b: AgentBuild, summary: str) -> dict[str, Any]:
         raise ToolError("call plan_stage for this stage (and build it) first")
     stage["status"] = STAGE_DONE
     stage["summary"] = summary
+    stage["handover"] = {
+        "decisions": _points(decisions),
+        "rejected": _points(rejected),
+        "open_points": _points(open_points),
+    }
     b.log("stage", key=stage["key"], name=stage["name"], status="done", summary=summary)
     b.turn_over = True
     return {"ok": True, "message": "Stage complete. End your turn now -- you'll be resumed for the next stage."}
@@ -1080,6 +1217,38 @@ def _drafts_file(b: AgentBuild) -> str:
     return f"{library_store.DRAFTS_DIR}/build_{stem}.py"
 
 
+# What a sample data block's code may import, and the calls it may not make:
+# it makes its rows up, it never reads them from somewhere. A guard against
+# a model loading the user's files by this route, not a sandbox.
+_SAMPLE_IMPORTS = frozenset({"polars", "numpy", "math", "random", "datetime", "statistics", "itertools", "string"})
+_READ_NAMES = frozenset({"open", "exec", "eval", "compile", "__import__", "getattr", "globals", "vars", "__builtins__"})
+_READ_ATTRS = re.compile(r"^(read_\w+|scan_\w+|load|loadtxt|genfromtxt|fromfile|fromregex|memmap|open|deserialize|DataSource|SQLContext|sql|__\w+__)$")
+
+
+def _check_sample_code(code: str) -> None:
+    """Refuse a sample data block that reads data instead of generating it."""
+    import ast
+
+    for n in ast.walk(ast.parse(code)):
+        bad = None
+        if isinstance(n, ast.Import):
+            bad = next((a.name for a in n.names if a.name.split(".")[0] not in _SAMPLE_IMPORTS), None)
+        elif isinstance(n, ast.ImportFrom):
+            if n.level or (n.module or "").split(".")[0] not in _SAMPLE_IMPORTS:
+                bad = n.module or "."
+            else:
+                bad = next((a.name for a in n.names if a.name == "*" or _READ_ATTRS.match(a.name)), None)
+        elif isinstance(n, ast.Name) and (n.id in _READ_NAMES or _READ_ATTRS.match(n.id) and n.id.startswith("__")):
+            bad = n.id
+        elif isinstance(n, ast.Attribute) and _READ_ATTRS.match(n.attr):
+            bad = n.attr
+        if bad:
+            raise ToolError(
+                f"a sample data block generates its rows and reads nothing: {bad!r} isn't allowed (imports: "
+                f"{', '.join(sorted(_SAMPLE_IMPORTS))}). Loading the user's data is theirs to do -- ask_user."
+            )
+
+
 def _draft_definition(
     b: AgentBuild, code: str, inputs: list[str], meta: dict[str, Any] | None, name: str, version: int, own_id: str | None = None
 ) -> tuple[BlockDefinition, dict[str, Any], dict[str, Any]]:
@@ -1108,10 +1277,13 @@ def _draft_definition(
     entry = {
         "display_name": name,
         "version": version,
-        "block_type": "standard",
+        "block_type": "standard" if inputs else "input",
         "inputs": [{"name": n} for n in inputs],
         "outputs": [{"name": "out"}],
     }
+    if not inputs:
+        _check_sample_code(code)
+        entry["tags"] = [catalogue.SAMPLE_DATA_TAG]
     if meta:
         entry["meta"] = meta
     definition = BlockDefinition(
@@ -1128,6 +1300,8 @@ def _draft_definition(
     names = list(sig.names)
     if names[: len(inputs)] != inputs:
         raise ToolError(f"the function's first parameters must be the input ports {inputs} in order; got {names}")
+    if not inputs and (bare := [p.name for p in sig.params if not p.has_default and not p.variadic]):
+        raise ToolError(f"a sample data block takes no dataframes, so its params need defaults: {bare} (or name its dataframes in `inputs`)")
     defaults = {n: v for n, v in sig.literal_defaults().items() if n not in inputs}
     check_code_excluded(b, code)
     return definition, entry, defaults
@@ -1160,7 +1334,8 @@ _NEW_BLOCK_PROPS = {
     "create_library_block",
     "Create a new block for a step no registry block covers: it's saved to the user's block library (as an AI "
     "draft) and placed in the lane. The function's first parameters are its dataframe inputs (named as in "
-    "`inputs`, default ['df']); it returns one dataframe on output port 'out'.",
+    "`inputs`, default ['df']); it returns one dataframe on output port 'out'. inputs: [] makes a sample data "
+    "block: its code generates synthetic rows.",
     {
         "lane": _STR,
         "name": _STR,
@@ -1184,7 +1359,7 @@ def create_library_block(
     limit = b.options.limits.new_blocks
     if b.counters["new_blocks"] >= limit:
         raise ToolError(f"this build already created {limit} blocks (the limit) -- use a registry block or ask_user")
-    inputs = inputs or ["df"]
+    inputs = ["df"] if inputs is None else inputs
     definition, entry, defaults = _draft_definition(b, code, inputs, meta, name, version=1)
     params = {**defaults, **(params or {})}
     check_excluded(b, params, name)
@@ -1324,21 +1499,32 @@ def set_params(b: AgentBuild, block: str, params: dict[str, Any]) -> dict[str, A
 
 @tool(
     "set_column_role",
-    "Tag a column's role on a block this build created (id, target, weight, feature, date, segment, "
-    "excluded, unassigned). The user's own role tags are read-only.",
-    {"block": _BLOCK, "column": _STR, "role": _STR},
-    ["block", "column", "role"],
+    "Tag columns' roles on a block this build created (id, target, weight, feature, date, segment, "
+    "excluded, unassigned), all of them in one call. The user's own role tags are read-only.",
+    {"block": _BLOCK, "roles": {"type": "object", "description": "Column name -> role.", "additionalProperties": _STR}},
+    ["block", "roles"],
     WRITE,
 )
-def set_column_role(b: AgentBuild, block: str, column: str, role: str) -> dict[str, Any]:
+def set_column_role(
+    b: AgentBuild, block: str, roles: dict[str, str] | None = None, column: str | None = None, role: str | None = None
+) -> dict[str, Any]:
+    if column and role:  # one column, the way the tool used to take it
+        roles = {**(roles or {}), column: role}
+    if not roles or not isinstance(roles, dict):
+        raise ToolError("give `roles`: column name -> role")
     blk = b.require_block(block)
     if not b.is_owned(block):
         raise ToolError(f"{blk.name!r} belongs to the user, and the user's role tags are read-only")
-    try:
-        with b.session.edit():
-            b.session.set_column_role(block, column, role, actor="agent")
-    except ValueError as e:
-        raise ToolError(str(e)) from None
+    failed = []
+    with b.session.edit():
+        for name, value in roles.items():
+            try:
+                b.session.set_column_role(block, name, value, actor="agent")
+            except ValueError as e:
+                failed.append(f"{name}: {e}")
+    if failed:
+        rest = " (the other columns are tagged)" if len(failed) < len(roles) else ""
+        raise ToolError("; ".join(failed) + rest)
     return {"ok": True}
 
 
@@ -1352,11 +1538,21 @@ def set_column_role(b: AgentBuild, block: str, column: str, role: str) -> dict[s
 )
 def run_to(b: AgentBuild, block: str) -> dict[str, Any]:
     blk = b.require_block(block)
-    if blk.block_type == "input":
+    if blk.block_type == "input" and not b.is_owned(block):
         raise ToolError("input blocks are the user's to (re)read -- run_to a block downstream of it instead")
     runner = b.session.runner
+
+    def work() -> str:
+        # A cascade never reads input blocks, so bring the sample data this
+        # build added up to date first (e.g. after tagging its target).
+        for bid in b.session.graph.topo_order():
+            if bid in upstream and b.is_owned(bid) and b.session.graph.blocks[bid].block_type == "input" and runner.status(bid) != "green":
+                runner.run_block(bid)
+        return runner.run_to_here(block)
+
+    upstream = b.session.graph.ancestors([block]) - {block}
     try:
-        status = b.run_slot.run_sync(lambda: runner.run_to_here(block))
+        status = b.run_slot.run_sync(work)
     except RunBusy:
         raise ToolError("another run is in progress -- try again shortly") from None
     except (RunFailed, RuntimeError) as e:
@@ -1454,7 +1650,10 @@ def finish(
             f"stages still to build after this one: {names}. Finish this stage with complete_stage -- or, if the "
             "user agreed to drop them, pass dropped_stages_reason."
         )
+    built = _step_blocks(b)
     for k in key_outputs or []:
+        if k["block"] not in b.session.graph.blocks:
+            k["block"] = built.get(k["block"], k["block"])
         b.require_block(k["block"])
     if stage is not None:
         stage["status"] = STAGE_DONE

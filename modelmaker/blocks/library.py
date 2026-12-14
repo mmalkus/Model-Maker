@@ -91,6 +91,7 @@ BLOCKS = {
         "display_name": "Demo credit data (PD/LGD/CCF)",
         "version": 1,
         "block_type": "input",
+        "tags": ["sample_data"],
         "inputs": [],
         "outputs": [{"name": "out"}],
         "meta": {"inherit": "none"},

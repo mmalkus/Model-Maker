@@ -65,8 +65,10 @@ def run_preflight(build: AgentBuild) -> dict[str, Any]:
     blocking: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     missing = [a for a in build.anchors if a not in graph.blocks]
+    if missing:
+        blocking.append(_issue("no_anchors", f"Unknown blocks: {missing}"))
     if not build.anchors or missing:
-        blocking.append(_issue("no_anchors", "Select the block(s) the build should start from." if not missing else f"Unknown blocks: {missing}"))
+        # No anchors at all: the build starts from sample data it adds itself.
         return {"blocking": blocking, "warnings": warnings, "max_rows": None}
 
     no_output = []
@@ -561,7 +563,7 @@ class BuildController:
             for change in b.plan.get("changes_to_existing") or []:
                 b.approved_changes.setdefault(change["block"], []).append(change)
             b.stages = [
-                {**{k: v for k, v in st.items() if k in ("key", "name", "goal", "lane", "blocks")}, "status": STAGE_PENDING, "plan": None, "summary": None}
+                {**{k: v for k, v in st.items() if k in ("key", "name", "goal", "lane", "blocks")}, "status": STAGE_PENDING, "plan": None, "summary": None, "handover": None}
                 for st in b.plan["stages"]
             ]
             b.stage_index = 0
@@ -609,7 +611,10 @@ class BuildController:
                 self._tools(BUILDING),
             )
         else:
-            outcome = self._build_loop.resume(b, prompts.stage_prompt(b), self._tools(BUILDING))
+            # A loop with a context budget drops old tool results, so there
+            # the new stage's prompt lists what's built again.
+            whole = getattr(self._build_loop, "context_tokens", None) is None
+            outcome = self._build_loop.resume(b, prompts.stage_prompt(b, continued=whole), self._tools(BUILDING))
         self._after_build_turn(outcome)
 
     def _maybe_sample(self) -> None:
@@ -658,7 +663,8 @@ class BuildController:
         its own would collect the whole source into memory -- for a source big
         enough to need streaming, a long read that ends red as too big."""
         graph, runner = self.session.graph, self.session.runner
-        scope = self.build.scope_block_ids()
+        # Plus the sample data the build added itself.
+        scope = self.build.scope_block_ids() | self.build.owned_blocks
         for bid in graph.topo_order():
             if bid not in scope or graph.blocks[bid].block_type != "input":
                 continue
@@ -747,7 +753,11 @@ class BuildController:
         target = target or next((bid for bid in reversed(session.graph.topo_order()) if bid in b.owned_blocks), None)
         if target is None:
             return
-        doc = [f"# AI build report\n\n**Goal:** {b.goal}\n", b.report or "(no report)"]
+        doc = [f"# AI build report\n\n**Goal:** {b.goal}\n"]
+        made_up = [blk.name for bid, blk in session.graph.blocks.items() if bid in b.owned_blocks and blk.block_type == "input"]
+        if made_up:
+            doc.append(f"**Synthetic data:** {', '.join(made_up)} -- made-up rows, so these results say nothing about a real portfolio.\n")
+        doc.append(b.report or "(no report)")
         if b.results:
             doc.append("\n## Results on the full data\n" if b.options.final_full_run else "\n## Results\n")
             for r in b.results:

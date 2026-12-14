@@ -322,7 +322,7 @@ export function SettingsPanel({
               <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginTop: 6 }}>
                 <input
                   type="checkbox"
-                  checked={settings.agent.decision_hints ?? false}
+                  checked={settings.agent.decision_hints ?? true}
                   disabled={busy}
                   onChange={(e) => update({ agent_decision_hints: e.target.checked })}
                 />
@@ -330,8 +330,7 @@ export function SettingsPanel({
                   Decision hints
                   <div style={{ color: 'var(--mm-faint)', fontWeight: 400 }}>
                     Add a short, rule-based "what this means and what to do next" to the build's results (binning,
-                    coefficients, Gini, PSI...), so the model reads a recommendation rather than a statistics table.
-                    For small models.
+                    coefficients, Gini, PSI...), so the AI checks its models and refits them where needed. Recommended.
                   </div>
                 </span>
               </label>

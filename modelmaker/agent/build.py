@@ -111,9 +111,8 @@ class BuildOptions:
     small_context: bool = False
     # Decision hints: run_to adds a short rule-based "what this result
     # means / what to do next" (`next`) for blocks the build has to judge
-    # -- data checks, feature screens, fits, validation tests. For small
-    # models that call tools well but read statistics poorly; see hints.py.
-    decision_hints: bool = False
+    # -- data checks, feature screens, fits, validation tests. See hints.py.
+    decision_hints: bool = True
     limits: BuildLimits = field(default_factory=BuildLimits)
 
 
@@ -554,7 +553,7 @@ class AgentBuild:
         the tool's result, or {"error": ...} for anything the model should
         see and react to. Never raises, except that the loop should end
         its conversation once `stop_requested` is set."""
-        from .tools import NEW_BLOCK_TOOLS, TOOLS  # local: tools imports this module
+        from .tools import NEW_BLOCK_TOOLS, TOOLS, with_block_ids  # local: tools imports this module
 
         args = args or {}
         tool = TOOLS.get(name)
@@ -579,6 +578,7 @@ class AgentBuild:
                 self._hit_limit(f"The build hit its limit of {limit} tool calls for this phase.")
                 raise BuildStopped(f"{self.limit_reached} End your turn now.")
             with self._tool_lock:
+                args = with_block_ids(self, args)
                 result = tool.fn(self, **args)
             ok = True
         except BuildStopped as e:

@@ -51,6 +51,9 @@ class ClaudeCliProvider(LLMProvider):
                     "json",
                     "--tools",
                     "",
+                    # Without the MCP servers this login has (Gmail, Slack, ...):
+                    # their tool definitions can add 100k+ tokens to every draft.
+                    "--strict-mcp-config",
                     "--model",
                     self.model,
                     "--system-prompt-file",

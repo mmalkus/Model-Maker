@@ -166,6 +166,12 @@ def test_compute_ead_and_lgd_target_role():
     taken = {"ead": ColumnMeta("Float64"), "flag": ColumnMeta("Int64", role=ColumnRole.TARGET)}
     meta = meta_of("compute_lgd")({"df": taken}, {"out": lgd_df.with_columns(flag=pl.lit(1))}, {})["out"]
     assert meta["lgd"].role == ColumnRole.FEATURE
+    # Only defaults left: the default flag says nothing any more, so LGD is the target.
+    two = pl.DataFrame({"ead": [1.0, 1.0], "lgd": [0.3, 0.4]})
+    meta = meta_of("compute_lgd")({"df": taken}, {"out": two.with_columns(flag=pl.lit(1))}, {})["out"]
+    assert meta["lgd"].role == ColumnRole.TARGET and meta["flag"].role == ColumnRole.UNASSIGNED
+    meta = meta_of("compute_lgd")({"df": taken}, {"out": two.with_columns(flag=pl.Series([0, 1]))}, {})["out"]
+    assert meta["lgd"].role == ColumnRole.FEATURE and meta["flag"].role == ColumnRole.TARGET
 
 
 def test_compute_ccf_no_headroom_can_be_null():

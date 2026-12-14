@@ -315,8 +315,7 @@ def test_new_blocks_off_reaches_the_build_and_its_tools(client):
 def test_decision_hints_come_from_settings_unless_the_build_says(client):
     c = client
     c.scripts.update({"plan": [_plan(c.anchor)]})
-    assert c.get("/api/llm/settings").json()["agent"]["decision_hints"] is False
-    assert c.put("/api/llm/settings", json={"agent_decision_hints": True}).json()["agent"]["decision_hints"] is True
+    assert c.get("/api/llm/settings").json()["agent"]["decision_hints"] is True  # the default
     started = c.post("/api/agent/builds", json={"goal": "split it", "anchors": [c.anchor]})
     assert started.json()["options"]["decision_hints"] is True
     _wait(c, "awaiting_approval")
@@ -325,7 +324,8 @@ def test_decision_hints_come_from_settings_unless_the_build_says(client):
     assert started.status_code == 200, started.text
     assert started.json()["options"]["decision_hints"] is False
     c.post("/api/agent/builds/current/stop")
-    c.put("/api/llm/settings", json={"agent_decision_hints": False})
+    assert c.put("/api/llm/settings", json={"agent_decision_hints": False}).json()["agent"]["decision_hints"] is False
+    c.put("/api/llm/settings", json={"agent_decision_hints": True})
 
 
 def test_small_context_is_a_setting_builds_pick_up(client):

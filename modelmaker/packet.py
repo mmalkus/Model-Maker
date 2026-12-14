@@ -64,12 +64,14 @@ class DataFramePacket:
             s = self.data[name]
             is_numeric = s.dtype.is_numeric()
             n = s.len()
+            # None for a column with no values (or, for std, only one).
+            mean, std = (s.mean(), s.std()) if is_numeric else (None, None)
             summary[name] = ColumnStats(
                 count=n,
                 null_count=s.null_count(),
                 n_unique=s.n_unique(),
-                mean=float(s.mean()) if is_numeric and n else None,
-                std=float(s.std()) if is_numeric and n and n > 1 else None,
+                mean=None if mean is None else float(mean),
+                std=None if std is None else float(std),
                 min=s.min(),
                 max=s.max(),
             )

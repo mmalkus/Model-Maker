@@ -218,7 +218,11 @@ function StartForm({
       />
       <div style={{ ...label, marginTop: 8 }}>Build from (select blocks on the canvas; shift-click for several)</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, minHeight: 22 }}>
-        {anchors.length === 0 && <span style={{ color: 'var(--mm-warn-2)' }}>Nothing selected -- select your prepared input block(s).</span>}
+        {anchors.length === 0 && (
+          <span style={{ color: 'var(--mm-warn-2)' }}>
+            Nothing selected: the AI will build on made-up sample data. To use your own, select your prepared input block(s).
+          </span>
+        )}
         {anchors.map((id) => (
           <span key={id} style={{ background: 'var(--mm-bg-hover)', borderRadius: 4, padding: '2px 6px' }}>
             {graph.blocks[id].name}
@@ -277,7 +281,7 @@ function StartForm({
       <button
         className="brand-primary"
         style={{ marginTop: 10, width: '100%' }}
-        disabled={!goal.trim() || anchors.length === 0}
+        disabled={!goal.trim()}
         onClick={() =>
           onStart({
             goal,
@@ -293,6 +297,7 @@ function StartForm({
         }
       >
         {autoBuild ? 'Plan and build' : 'Plan the build'}
+        {anchors.length === 0 ? ' on sample data' : ''}
       </button>
       <div style={{ color: 'var(--mm-muted)', marginTop: 6 }}>
         {autoBuild
@@ -374,7 +379,7 @@ function Header({ build, busy }: { build: BuildOut; busy: boolean }) {
         {build.options.auto_build ? ' · builds automatically' : ''}
         {build.options.allow_new_blocks === false ? ' · registry blocks only' : ''}
         {build.options.small_context ? ' · small context' : ''}
-        {build.options.decision_hints ? ' · decision hints' : ''}
+        {build.options.decision_hints === false ? ' · no decision hints' : ''}
       </div>
     </div>
   )
@@ -582,6 +587,7 @@ function Stages({ build, graph }: { build: BuildOut; graph: GraphOut }) {
               <details style={{ marginLeft: 14, color: 'var(--mm-fg-4)' }}>
                 <summary style={{ cursor: 'pointer' }}>Summary</summary>
                 <div style={{ whiteSpace: 'pre-wrap' }}>{st.summary}</div>
+                <Handover stage={st} />
               </details>
             )}
           </div>
@@ -589,6 +595,27 @@ function Stages({ build, graph }: { build: BuildOut; graph: GraphOut }) {
       })}
     </div>
   )
+}
+
+// What a stage passed on to the later ones, so the user can correct it.
+function Handover({ stage }: { stage: BuildStage }) {
+  const parts: [string, string[]][] = [
+    ['Decided', stage.handover?.decisions ?? []],
+    ['Ruled out', stage.handover?.rejected ?? []],
+    ['Still open', stage.handover?.open_points ?? []],
+  ]
+  return parts
+    .filter(([, points]) => points.length > 0)
+    .map(([title, points]) => (
+      <div key={title} style={{ marginTop: 6 }}>
+        <strong>{title}</strong>
+        <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>
+          {points.map((p, i) => (
+            <li key={i}>{p}</li>
+          ))}
+        </ul>
+      </div>
+    ))
 }
 
 // After each stage but the last: what it built and found, then go on to
@@ -602,6 +629,7 @@ function StageReview({ build, act, busy }: { build: BuildOut; act: Act; busy: bo
       <div style={{ ...box, borderColor: 'var(--mm-ok-border)', background: 'var(--mm-ok-bg)' }}>
         <div style={label}>{stage.name} is built</div>
         <div style={{ whiteSpace: 'pre-wrap' }}>{stage.summary}</div>
+        <Handover stage={stage} />
       </div>
       <Concerns concerns={(build.concerns ?? []).filter((c) => c.stage === stage.key)} />
       {next && (
@@ -814,11 +842,14 @@ function describeEvent(e: BuildEvent, graph: GraphOut): { text: string; tone: 'o
     const steps = e.status === 'planned' ? ` (${e.steps} step${e.steps === 1 ? '' : 's'})` : ''
     return { text: `— ${verb} stage ${String(e.name)}${steps}`, tone: 'info' }
   }
-  if (e.kind === 'step')
+  if (e.kind === 'step') {
+    // A fit the app refitted: what it dropped on the way, in order.
+    const dropped = ((e.dropped ?? []) as { feature: string; why: string }[]).map((d) => `${d.feature} (${d.why})`)
     return {
-      text: `${String(e.ref)} ${blockName(e.block)} → ${String(e.status)}${e.error ? `: ${String(e.error).slice(0, 300)}` : ''}`,
+      text: `${String(e.ref)} ${blockName(e.block)} → ${String(e.status)}${e.error ? `: ${String(e.error).slice(0, 300)}` : ''}${dropped.length ? `, refitted without ${dropped.join(', ')}` : ''}`,
       tone: e.status === 'green' ? 'ok' : 'err',
     }
+  }
   if (e.kind === 'concern') return { text: `⚠ ${String(e.what)}`, tone: 'err' }
   if (e.kind === 'auto_continued') return { text: 'Going straight on to the next stage (building automatically)', tone: 'info' }
   if (e.kind === 'limit_reached') return { text: `⏸ ${String(e.message)}`, tone: 'err' }

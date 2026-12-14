@@ -40,7 +40,7 @@ class LLMSettingsStore:
     # fresh conversation per stage, for models with a small context window.
     agent_small_context: bool = False
     # The AI builder's decision hints (BuildOptions.decision_hints).
-    agent_decision_hints: bool = False
+    agent_decision_hints: bool = True
     # How long to wait for an AI response, in seconds; None = each
     # provider's own (see user_settings.llm_timeout, which reads it).
     timeout_seconds: float | None = None
@@ -75,7 +75,9 @@ class LLMSettingsStore:
             agent_plan=choice(raw.get("agent_plan")),
             agent_build=choice(raw.get("agent_build")),
             agent_small_context=raw.get("agent_small_context") is True,
-            agent_decision_hints=raw.get("agent_decision_hints") is True,
+            # Saved as "agent_hints": files from when hints were off by
+            # default hold an "agent_decision_hints": false nobody chose.
+            agent_decision_hints=raw.get("agent_hints") is not False,
             timeout_seconds=number(raw.get("timeout_seconds"), 1),
             persist=True,
         )
@@ -111,7 +113,7 @@ class LLMSettingsStore:
                     "agent_plan": self.agent_plan,
                     "agent_build": self.agent_build,
                     "agent_small_context": self.agent_small_context,
-                    "agent_decision_hints": self.agent_decision_hints,
+                    "agent_hints": self.agent_decision_hints,
                     "timeout_seconds": self.timeout_seconds,
                 },
             )

@@ -2098,6 +2098,7 @@ class AgentLLMChoice(BaseModel):
 
 class AgentBuildStart(BaseModel):
     goal: str
+    # Empty: the build starts from sample data it adds itself.
     anchors: list[str]
     plan_llm: AgentLLMChoice | None = None
     build_llm: AgentLLMChoice | None = None

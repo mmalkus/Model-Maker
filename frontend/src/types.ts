@@ -587,6 +587,8 @@ export interface BuildStage extends PlanStage {
   plan: { steps: PlanStep[]; layout: Record<string, { lane: string; x: number; y: number }> } | null
   // What the build reported when it completed the stage.
   summary: string | null
+  // What it passed on to the later stages (missing in older builds).
+  handover?: { decisions: string[]; rejected: string[]; open_points: string[] } | null
 }
 
 export interface BuildEvent {

@@ -268,7 +268,7 @@ def test_rereading_inputs_skips_one_that_ran_fused(tmp_path):
     assert runner.status(fused.id) == "grey" and runner.ran_fused(fused.id)
     read: list[str] = []
     runner.run_block = lambda bid, *a, **k: read.append(bid)
-    fake = SimpleNamespace(session=session, build=SimpleNamespace(scope_block_ids=lambda: {fused.id, unread.id}))
+    fake = SimpleNamespace(session=session, build=SimpleNamespace(scope_block_ids=lambda: {fused.id, unread.id}, owned_blocks=set()))
     BuildController._read_stale_inputs(fake)
     assert read == [unread.id]
 
@@ -555,11 +555,16 @@ def test_stage_plan_validation_reports_every_problem(prepared):
     assert ok.get("ok"), ok
     assert b.stages[0]["plan"]["steps"][0]["lane"] == "est"
 
-    # Refs stay unique across stages, and earlier stages' steps are wired by block id.
+    # Refs stay unique across stages, and a later stage can wire from one.
     b.stages[0]["status"], b.stages[1]["status"], b.stage_index = "done", "active", 1
-    r = b.call_tool("plan_stage", {"steps": [{"ref": "s1", "category": "auc_gini", "name": "g", "why": "",
-                                              "inputs": [{"port": "df", "from": "s1", "from_port": "test"}]}]})
-    assert "used by an earlier stage" in r["error"] and "wire from the block it built" in r["error"]
+    pick = {"category": "select", "name": "pick", "why": "", "params": {"cols": ["dti"]},
+            "inputs": [{"port": "df", "from": "s1", "from_port": "test"}]}
+    assert "used by an earlier stage" in b.call_tool("plan_stage", {"steps": [{"ref": "s1", **pick}]})["error"]
+    r = b.call_tool("plan_stage", {"steps": [{"ref": "v1", **pick}]})
+    assert r.get("ok"), r
+    split = ok["steps"][0]["block"]
+    assert session.graph.input_wires(r["steps"][0]["block"])["df"].from_block == split
+    assert b.stages[1]["plan"]["steps"][0]["inputs"][0]["from"] == split
 
 
 def test_stage_tools_keep_to_the_outline(prepared):
@@ -1077,11 +1082,90 @@ def test_plan_stage_build_stops_at_a_failure_and_build_stage_resumes(prepared):
     assert [e["status"] for e in b.events_since() if e["kind"] == "step"] == ["red", "green", "green"]
 
     # Re-planning keeps built steps, applying changed params.
+    steps[0]["params"] = {"expr": "dti > 1"}
     steps[1]["params"] = {"cols": ["dti", "credit_score", "default_flag"]}
     r = b.call_tool("plan_stage", {"steps": steps})
     assert r["ok"] and len(b.owned_blocks) == 2
     assert session.graph.blocks[r["steps"][1]["block"]].params["cols"] == ["dti", "credit_score", "default_flag"]
     assert "credit_score" in r["steps"][1]["outputs"]["out"]["columns"]
+
+
+def _pick(ref, src, *cols, port="out"):
+    return {"ref": ref, "category": "select", "name": ref, "params": {"cols": list(cols)}, "why": "",
+            "inputs": [{"port": "df", "from": src, "from_port": port}]}
+
+
+def test_a_follow_up_plan_extends_the_stage(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    first = b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "dti", "age"), _pick("b", "a", "dti")]})
+    blocks = {st["ref"]: st["block"] for st in first["steps"]}
+
+    # Only the new step, wired by the ref of one the last call built.
+    r = b.call_tool("plan_stage", {"steps": [_pick("c", "a", "age")]})
+    assert r["ok"] and [st["ref"] for st in r["steps"]] == ["c"] and "dropped" not in r, r
+    plan = b.stages[0]["plan"]
+    assert [s["ref"] for s in plan["steps"]] == ["a", "b", "c"] and set(plan["layout"]) == {"a", "b", "c"}
+
+    # A changed step: its params and its wiring, without a second block;
+    # what depends on it is brought up to date.
+    r = b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "dti", "age", "credit_score"), _pick("c", "b", "dti")]})
+    assert r["ok"] and len(b.owned_blocks) == 3, r
+    assert [st["ref"] for st in r["steps"]] == ["a", "c", "b"] or [st["ref"] for st in r["steps"]] == ["a", "c"]
+    c = next(st["block"] for st in r["steps"] if st["ref"] == "c")
+    assert session.graph.input_wires(c)["df"].from_block == blocks["b"]
+    assert all(session.runner.status(bid) == "green" for bid in b.owned_blocks)
+
+    # A kept step whose block was deleted stays deleted.
+    b.call_tool("plan_stage", {"steps": [_pick("d", "a", "age")]})
+    assert b.call_tool("delete_block", {"block": "c"})["ok"]
+    assert b.call_tool("build_stage", {})["ok"] and c not in session.graph.blocks and len(b.owned_blocks) == 3
+
+
+def test_a_follow_up_plan_says_which_unbuilt_steps_it_leaves_out(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "nope"), _pick("b", "a", "dti")]})
+    r = b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "dti")]})
+    assert r["ok"] and r["dropped"].startswith("b:")
+    later = b.call_tool("plan_stage", {"steps": [_pick("x", "y", "dti"), _pick("y", "a", "dti")]})
+    assert "'y' comes later in this plan" in later["error"]
+
+
+def test_a_step_ref_works_where_a_block_id_does(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    built = b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "dti", "age")]})["steps"][0]["block"]
+    assert b.call_tool("set_params", {"block": "a", "params": {"cols": ["dti"]}})["ok"]
+    assert b.call_tool("run_to", {"block": "a"})["block"] == built
+    assert "nope" in b.call_tool("run_to", {"block": "nope"})["error"]
+
+
+def test_several_roles_are_tagged_in_one_call(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    block = b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "dti", "age", "credit_score")]})["steps"][0]["block"]
+    assert b.call_tool("set_column_role", {"block": "a", "roles": {"dti": "feature", "age": "segment"}})["ok"]
+    assert session.graph.blocks[block].column_role_overrides == {"dti": "feature", "age": "segment"}
+    r = b.call_tool("set_column_role", {"block": "a", "roles": {"dti": "nonsense", "credit_score": "feature"}})
+    assert "dti: unknown role" in r["error"] and "other columns are tagged" in r["error"]
+    assert session.graph.blocks[block].column_role_overrides["credit_score"] == "feature"
+
+
+def test_a_stage_hands_over_its_decisions_whole(prepared):
+    from modelmaker.agent import prompts
+
+    session, anchor = prepared
+    b = staged(session, anchor)
+    b.call_tool("plan_stage", {"steps": [_pick("a", anchor, "dti")]})
+    r = b.call_tool("complete_stage", {"summary": "long " * 2000, "decisions": ["keep dti: IV 0.2"],
+                                       "rejected": "age: unstable", "open_points": [None, " "]})
+    assert r["ok"]
+    assert b.stages[0]["handover"] == {"decisions": ["keep dti: IV 0.2"], "rejected": ["age: unstable"], "open_points": []}
+    b.stage_index = 1
+    text = prompts.decisions_so_far(b)
+    assert "Decided:\n- keep dti: IV 0.2" in text and "Ruled out:\n- age: unstable" in text and "Still open" not in text
+    assert len(text) < 3_000
 
 
 def test_a_custom_step_hands_back_to_the_model(prepared):
@@ -1243,7 +1327,24 @@ def test_small_context_starts_each_stage_fresh_with_the_decisions(prepared, smal
         assert any(e["kind"] == "fresh_conversation" for e in b.events_since())
     else:
         assert "The user approved this outline" not in stage2 and "fresh conversation" not in stage2
+    # What's built is listed only where the conversation doesn't have it.
+    assert ("Built so far" in stage2) is small
     assert b.log_record()["options"]["small_context"] is small
+
+
+def test_a_loop_that_drops_old_results_gets_the_built_blocks_listed_again(prepared):
+    session, anchor = prepared
+    ANCHOR[:] = [anchor]
+    controller = make_controller(session, {"plan": [plan_turn], "build": [build_est, build_val]})
+    b = start(controller, anchor)
+    controller.join(60)
+    controller.approve()
+    controller.join(300)
+    assert b.phase == AWAITING_STAGE_REVIEW
+    controller.loops["build"].context_tokens = 16_384
+    controller.approve()
+    controller.join(300)
+    assert "Built so far" in controller.loops["build"].prompts[-1]
 
 
 def test_a_tag_used_as_a_block_gets_its_blocks_named(prepared):
@@ -1374,3 +1475,136 @@ def test_large_data_section_only_for_large_data(prepared):
     text = prompts.plan_system(b)
     assert "## Large data" in text and "40,000,000 rows" in text and "12.0 GB" in text
     controller.stop()
+
+
+# ---- sample data ---------------------------------------------------------------------
+
+
+SAMPLE_CODE = """def panel_sample(n_rows: int = 200, seed: int = 1):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=n_rows)
+    return pl.DataFrame({"loan_id": range(n_rows), "x": x, "bad": (x + rng.normal(size=n_rows) > 1).astype(int)})
+"""
+
+
+def test_a_build_without_a_selection_starts_from_sample_data(tmp_path):
+    """Nothing selected: no preflight block, and the whole lifecycle runs on
+    the demo data the build adds, reads and tags itself."""
+    session = ProjectSession(recovery_path=tmp_path / "recovery.json")
+
+    def plan(call):
+        assert call("submit_plan", {"plan": {"summary": "PD on sample data.", "stages": [
+            {"key": "est", "name": "Estimation", "goal": "sample data, split, fit", "blocks": ["demo_credit_data", "train_test_split", "logistic_regression"]}
+        ]}}).get("ok")
+        return "ok"
+
+    def build(call):
+        demo = call("add_block", {"category": "demo_credit_data", "lane": "est", "params": {"n_rows": 1000}})["block"]
+        assert call("run_to", {"block": demo})["status"] == "green"
+        assert call("set_column_role", {"block": demo, "column": "default_flag", "role": "target"})["ok"]
+        assert call("set_column_role", {"block": demo, "column": "recovery_amount", "role": "excluded"})["ok"]
+        # Not re-run after tagging: building on it re-reads it first.
+        steps = est_steps_from(demo)
+        built = call("plan_stage", {"steps": steps})
+        assert built.get("ok"), built
+        assert call("finish", {"report": "Done.", "key_outputs": [{"block": built["steps"][1]["block"], "port": "model"}]}).get("ok")
+        return "done"
+
+    c = make_controller(session, {"plan": [plan], "build": [build]})
+    b = c.start("PD model on sample data", [], LLMChoice("stub"), LLMChoice("stub"), BuildOptions(), token="t")
+    c.join()
+    assert b.phase == AWAITING_APPROVAL, (b.phase, b.error, b.preflight)
+    c.approve()
+    c.join()
+    assert b.phase == DONE, (b.error, b.pending_question)
+    report = next(a for a in session.graph.artifacts.values() if a.kind == "build_report")
+    assert "Synthetic data" in json.dumps(report.__dict__, default=str)
+
+
+def est_steps_from(block_id):
+    steps = json.loads(json.dumps(EST_STEPS))
+    steps[0]["inputs"][0]["from"] = block_id
+    return steps
+
+
+def test_the_prompt_says_where_the_data_comes_from(prepared):
+    from modelmaker.agent import prompts
+
+    session, anchor = prepared
+    with_data, without = building(session, anchor), AgentBuild(session, RunSlot(), "t", [])
+    assert "The user has prepared the data" in prompts.plan_system(with_data)
+    text = prompts.plan_system(without)
+    assert "demo_credit_data" in text and "create_library_block(inputs: [])" in text and "{" + "data_rule}" not in text
+    assert "The user has prepared the data" not in text
+    without.options.allow_new_blocks = False
+    assert "create_library_block(inputs: [])" not in prompts.plan_system(without)
+    assert "{custom_sample}" not in prompts.build_system(without)
+
+
+def test_a_build_can_write_a_sample_data_block_and_later_builds_reuse_it(prepared):
+    session, anchor = prepared
+    b = building(session, anchor)
+    made = b.call_tool("create_library_block", {"lane": "Data", "name": "Panel sample", "inputs": [], "code": SAMPLE_CODE})
+    assert "block" in made, made
+    block = session.graph.blocks[made["block"]]
+    assert block.block_type == "input" and not block.inputs
+    assert b.call_tool("run_to", {"block": block.id})["status"] == "green"
+    fixed = b.call_tool("update_library_block", {"block": block.id, "code": SAMPLE_CODE.replace("> 1", "> 0.5")})
+    assert fixed.get("ok"), fixed
+    later = building(session, anchor)
+    assert "panel_sample" in json.dumps(later.call_tool("list_block_types", {"tag": "sample_data"}))
+    assert "block" in later.call_tool("add_block", {"category": "panel_sample", "lane": "Data"})
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "return pl.read_csv('C:/data/loans.csv')",
+        "return pl.scan_parquet('loans.parquet').collect()",
+        "open('x')",
+        "import os",
+        "from pathlib import Path",
+        "from polars import read_csv as r",
+        "import numpy as np; np.load('x.npy')",
+        "__import__('os')",
+        "import numpy as np; np.fromregex('x.csv', 'a', [('a', int)])",
+        "__loader__.get_data('x.csv')",
+        "__spec__.loader.get_data('x.csv')",
+    ],
+)
+def test_a_sample_data_block_cannot_read_data(prepared, line):
+    session, anchor = prepared
+    b = building(session, anchor)
+    code = f"def sneaky(n_rows: int = 5):\n    {line}\n    return pl.DataFrame()\n"
+    r = b.call_tool("create_library_block", {"lane": "Data", "name": "n", "inputs": [], "code": code})
+    assert "reads nothing" in r["error"]
+
+
+def test_a_sample_data_blocks_params_need_defaults(prepared):
+    session, anchor = prepared
+    b = building(session, anchor)
+    r = b.call_tool("create_library_block", {"lane": "Data", "name": "n", "inputs": [], "code": "def f(df):\n    return df\n"})
+    assert "need defaults" in r["error"]
+
+
+def test_the_users_own_input_blocks_stay_theirs(prepared):
+    """Only blocks that make their data up are open to a build."""
+    session, anchor = prepared
+    b = building(session, anchor)
+    for category in ("read_csv", "read_parquet", "read_sql", "read_dataset"):
+        assert "error" in b.call_tool("add_block", {"category": category, "lane": "x"})
+    assert "input blocks" in b.call_tool("run_to", {"block": anchor})["error"]
+
+
+def test_a_numeric_column_left_without_values_is_reported_not_a_crash():
+    """E.g. loan terms once only credit cards are left: run_to used to fail
+    on the summary, and a build spent 26 calls finding a way round it."""
+    import polars as pl
+
+    from modelmaker.packet import ColumnMeta, DataFramePacket
+
+    for values in ([None, None, None], [None, 2.0, None]):
+        df = pl.DataFrame({"x": pl.Series(values, dtype=pl.Float64)})
+        stats = DataFramePacket(data=df, schema_meta={"x": ColumnMeta(dtype="Float64")}).compute_summary().summary["x"]
+        assert stats.std is None and stats.mean == values[1]
