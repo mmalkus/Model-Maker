@@ -3,6 +3,18 @@
 The extension's version follows the `quantology-modelmaker` Python package
 it runs (see vscode-extension-plan.md §8.2).
 
+## Unreleased
+
+- **The Model-Maker agent has its own view** in the side bar (the
+  Model-Maker icon, **Build with AI** on the canvas, or **Model-Maker: Open
+  Agent**). It plans and builds a model from the blocks you select, stops
+  for your review after each stage, and keeps going when you close the
+  canvas.
+- **The AI builder keeps the drivers you name.** When your goal says which
+  drivers a model has, refitting no longer drops one for being insignificant;
+  the agent leaves it in and tells you. Drivers you only offer as candidates
+  are still chosen on the data.
+
 ## 0.4.0
 
 The stable release of the changes previewed in 0.3.8, 0.3.9 and 0.3.10:

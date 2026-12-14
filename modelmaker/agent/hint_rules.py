@@ -239,13 +239,19 @@ def next_drop(rule: str | None, outputs: dict[str, Any], keep: list[str] | None 
     duplicate = duplicated(outputs.get("predictions"), list(coefs), keep)
     if duplicate:
         return duplicate
+    flagged = [(f, why) for f, why in unsound_features(rule, outputs) if f not in keep]
+    return max(flagged, key=lambda x: _p_value(stats, x[0])) if flagged else None
+
+
+def unsound_features(rule: str, outputs: dict[str, Any]) -> list[tuple[str, str]]:
+    """A REFITTED fit's wrong-sign and insignificant features, and why."""
+    coefs, stats = _coefficients(outputs["model"])
     wrong_woe, wrong_tm, weak = _unsound(coefs, stats, REFITTED[rule])
-    flagged = [f for f in wrong_woe + wrong_tm + weak if f not in keep]
-    if not flagged:
-        return None
-    worst = max(flagged, key=lambda f: _p_value(stats, f))
-    p = f"p = {_p_value(stats, worst):.2g}"
-    return worst, f"not significant ({p})" if worst in weak else f"wrong sign ({coefs[worst]:+.2f}, {p})"
+    out = []
+    for f in wrong_woe + wrong_tm + weak:
+        p = f"p = {_p_value(stats, f):.2g}"
+        out.append((f, f"not significant ({p})" if f in weak else f"wrong sign ({coefs[f]:+.2f}, {p})"))
+    return out
 
 
 def duplicated(packet: Any, features: list[str], keep: list[str] | None = None) -> tuple[str, str] | None:

@@ -42,6 +42,28 @@ and **Ctrl/Cmd+S** saves straight away. Git works through VS Code's
 Source Control. **Compile** opens the generated script in a new editor
 tab.
 
+## The Model-Maker agent
+
+The **Model-Maker** icon in the activity bar opens the agent: Model-Maker's
+own AI builder, in a view beside the canvas. The canvas's **Build with AI**
+button and **Model-Maker: Open Agent** open it too.
+
+1. Select the block(s) to build from on the canvas. With nothing selected,
+   it builds on made-up sample data.
+2. Describe the model, and review the plan it comes back with.
+3. It builds one stage at a time and stops for your review. The canvas
+   shows the planned blocks, then the real ones, and is read-only while the
+   agent edits.
+
+The view follows the canvas you're on. While a build isn't over it stays on
+that build's project, also when you close its canvas, and the view's badge
+says when it's waiting for you. Drag the view to the secondary side bar to
+have it on the right, next to your other chats.
+
+It runs on Copilot when that's signed in, or on a provider from the
+canvas's Settings (**Models and options** picks one per build). Copilot Chat
+and Claude Code can still work on the canvas with the tools below.
+
 ## Theme and layout
 
 Inside VS Code the canvas uses your colour theme, whether light, dark or
@@ -185,6 +207,7 @@ Code-compatible editors. Copilot isn't there, so:
 |---|---|
 | Model-Maker: Open Project… | Open a project folder's canvas |
 | Model-Maker: New Project… | Create a project folder (model.json, files/, git) |
+| Model-Maker: Open Agent | Open the Model-Maker agent, which plans and builds a model on the canvas |
 | Model-Maker: Set Up Claude Code | Register the Model-Maker tools with Claude Code (all projects, or this workspace) |
 | Model-Maker: Set Up AI Agent Tools (Cursor, Windsurf) | Register the Model-Maker tools with Cursor's or Windsurf's agent (MCP) |
 | Model-Maker: Open Block Library | The block library, in a tab beside the canvas |

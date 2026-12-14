@@ -56,6 +56,26 @@
         "priority": "option"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "modelmaker",
+          "title": "Model-Maker",
+          "icon": "media/agent.svg"
+        }
+      ]
+    },
+    "views": {
+      "modelmaker": [
+        {
+          "type": "webview",
+          "id": "modelmaker.agent",
+          "name": "Agent",
+          "icon": "media/agent.svg",
+          "contextualTitle": "Model-Maker Agent"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "modelmaker.openProject",
@@ -88,6 +108,12 @@
         "title": "Open Block Library",
         "category": "Model-Maker",
         "icon": "$(library)"
+      },
+      {
+        "command": "modelmaker.openAgent",
+        "title": "Open Agent",
+        "category": "Model-Maker",
+        "icon": "$(sparkle)"
       },
       {
         "command": "modelmaker.save",
@@ -129,6 +155,11 @@
         },
         {
           "command": "modelmaker.openLibrary",
+          "when": "activeCustomEditorId == modelmaker.model",
+          "group": "navigation"
+        },
+        {
+          "command": "modelmaker.openAgent",
           "when": "activeCustomEditorId == modelmaker.model",
           "group": "navigation"
         }

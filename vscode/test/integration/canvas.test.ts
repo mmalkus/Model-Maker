@@ -107,6 +107,13 @@ suite('Model-Maker canvas', () => {
     assert.equal(libraryTabs().length, 1)
   })
 
+  test('the Agent view opens from its command', async () => {
+    await activate()
+    const file = vscode.Uri.file(path.join(folder(), 'model.json'))
+    await vscode.commands.executeCommand('vscode.openWith', file, 'modelmaker.model')
+    await vscode.commands.executeCommand('modelmaker.openAgent')
+  })
+
   test("a project's model.json opened as text moves to the canvas; other model.json files stay text", async () => {
     await activate()
     await vscode.commands.executeCommand('workbench.action.closeAllEditors')

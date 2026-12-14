@@ -258,9 +258,16 @@ Only numbers you have seen in tool results, as everywhere."""
 REFIT_APP = """- Give the fit step all of them: plan_stage drops the worst driver (wrong \
 sign, or not significant) and refits, one at a time, until the rest are sound. \
 Its `refits` says what went and why -- put that in your stage summary and the \
-model document. List a driver in the step's `keep` only if the user wants it in."""
+model document.
+- Every fit step needs a `keep`: the user's choice of drivers comes first. When the goal, the plan's feedback or \
+an answer says which drivers the model has, list exactly those in the step's \
+`keep`, so none is dropped. Drivers the user only offers as candidates, or \
+that you chose yourself, don't go there (`keep: []`). If a kept one turns out not to be \
+sound, the step says so: leave it in, and tell the user in your stage summary, \
+with the numbers, so they can decide."""
 REFIT_SELF = """- After the fit, check the signs and p-values. Drop the worst driver, refit \
-and check again until all that are left are sound; never drop several at once."""
+and check again until all that are left are sound; never drop several at once. \
+Never drop one the user said the model has: leave it in and tell them."""
 
 CUSTOM_ON = """- Prefer existing blocks -- the built-ins and the user's library blocks \
 (tag `library`). Only create a new block when none of them does the job \

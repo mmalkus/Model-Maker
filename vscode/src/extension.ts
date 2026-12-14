@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
+import { AgentView } from './agent'
 import { isProjectJson, PROJECT_FILE, registerAutoOpen } from './autoOpen'
 import { BackendManager, installPackage } from './backend'
 import { CopilotRelay } from './copilot'
@@ -29,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const editor = ModelEditorProvider.register(context, backends, log, discovery)
   const libraries = new LibraryPanels(context, backends, editor, log)
   context.subscriptions.push(libraries)
+  const agent = AgentView.register(context, backends, editor, log)
   registerTools(context, backends, editor, (folder, create) => openProjectFolder(backends, folder, create))
   registerAutoOpen(context, log)
 
@@ -88,6 +90,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     if (!folder) return vscode.window.showInformationMessage('Open a project\'s canvas first: the library opens beside it, on its backend.')
     return libraries.open(folder)
   })
+  command('modelmaker.openAgent', () => agent.reveal())
   command('modelmaker.restartBackend', () => backends.restart())
   command('modelmaker.showLog', () => log.show())
   command('modelmaker.selectInterpreter', selectInterpreter)

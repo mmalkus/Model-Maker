@@ -19,11 +19,14 @@ export type PickOptions = {
 
 export type HostEvent = { name: string; data?: unknown }
 
+export type HostView = 'canvas' | 'library' | 'agent'
+
 export interface Host {
   readonly kind: 'browser' | 'vscode'
-  // What this page shows: the canvas, or (in its own VS Code tab) the block
-  // library, opened on `initialLibraryView`.
-  readonly view: 'canvas' | 'library'
+  // What this page shows: the canvas, or in VS Code also the block library
+  // (a tab of its own, opened on `initialLibraryView`) or the AI builder
+  // (the sidebar's Agent view, see AgentPage.tsx).
+  readonly view: HostView
   readonly initialLibraryView?: unknown
   // Prefix for every API URL: '' in the browser (same origin), the backend's
   // http://127.0.0.1:<port> in VS Code.
@@ -56,7 +59,7 @@ export interface Host {
 
 declare global {
   interface Window {
-    __MODELMAKER__?: { apiBase: string; token: string; view?: 'canvas' | 'library'; libraryView?: unknown }
+    __MODELMAKER__?: { apiBase: string; token: string; view?: HostView; libraryView?: unknown }
   }
 }
 
@@ -121,7 +124,7 @@ declare function acquireVsCodeApi(): VsCodeApi
 //                         {kind: 'post', name, data}             (one-way)
 //   extension -> webview  {kind: 'response', id, ok, result | error}
 //                         {kind: 'event', name, data}
-function makeVsCodeHost(config: { apiBase: string; token: string; view?: 'canvas' | 'library'; libraryView?: unknown }): Host {
+function makeVsCodeHost(config: { apiBase: string; token: string; view?: HostView; libraryView?: unknown }): Host {
   const vscode = acquireVsCodeApi()
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   const listeners = new Set<(event: HostEvent) => void>()
