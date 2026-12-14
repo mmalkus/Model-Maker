@@ -22,7 +22,7 @@ from ..runslot import RunBusy, RunFailed
 from ..session import new_id, wire_is_valid
 from . import catalogue, leakage
 from .build import AWAITING_APPROVAL, AWAITING_INPUT, BUILDING, PLANNING, STAGE_ACTIVE, STAGE_DONE, STAGE_SKIPPED, AgentBuild, ToolError
-from .hint_rules import REFITTED, duplicated, next_drop
+from .hint_rules import REFITTED, duplicated, kept_hints, next_drop
 from .hints import decision_hints, size_hints
 from .layout import Placer, next_lane_order
 
@@ -594,7 +594,7 @@ _STEP_SCHEMA = {
         "keep": {
             "type": "array",
             "items": _STR,
-            "description": "For a regression fit: features the app must not drop when it refits (see plan_stage).",
+            "description": "Required for a regression fit: the drivers the user said the model has, which the app then never drops when it refits (see plan_stage). [] if they left the choice to you.",
         },
         "why": _STR,
     },
@@ -658,6 +658,9 @@ def validate_steps(b: AgentBuild, steps: list[dict[str, Any]]) -> list[str]:
     whole build. Fills in a missing lane with the current stage's, and the
     block id for an input naming a step built earlier."""
     graph = b.session.graph
+    malformed = [f"step {i}: ref must be text, not {step['ref']!r}" for i, step in enumerate(steps) if not isinstance(step.get("ref"), str | None)]
+    if malformed:  # refs tie the steps together: nothing else can be checked
+        return malformed
     built = _step_blocks(b)
     listed = {step.get("ref") for step in steps}
     errors: list[str] = []
@@ -875,6 +878,8 @@ def plan_stage(b: AgentBuild, steps: list[dict[str, Any]], build: bool = True) -
     # The plan follows later fixes and refits; the logged call must not.
     steps = copy.deepcopy(steps)
     errors = validate_steps(b, steps)
+    if all(isinstance(s.get("ref"), str | None) for s in steps):
+        errors += _unstated_keep(b, stage, steps)
     if errors:
         raise ToolError("stage plan has problems -- none of this call was planned or built, so fix them and send all its steps again:\n- " + "\n- ".join(errors))
     kept = _kept_steps(b, stage, steps)
@@ -892,6 +897,29 @@ def plan_stage(b: AgentBuild, steps: list[dict[str, Any]], build: bool = True) -
             "plan_stage with them. A failed one's block is still on the canvas: delete_block it."
         )
     return out
+
+
+def _unstated_keep(b: AgentBuild, stage: dict[str, Any], steps: list[dict[str, Any]]) -> list[str]:
+    """A fit the app refits must say which drivers are the user's choice:
+    told only in its prompt, a model often lets the refit drop a driver the
+    goal named. A step planned before keeps the answer it had."""
+    if not b.options.decision_hints:
+        return []
+    before = {s["ref"]: s["keep"] for s in (stage.get("plan") or {}).get("steps", []) if s.get("keep") is not None}
+    errors = []
+    for step in steps:
+        ref = step.get("ref")
+        if step.get("keep") is None and ref in before:
+            step["keep"] = before[ref]
+        # As _refit decides it: a library block can be such a fit too.
+        spec = catalogue.lookup(step.get("category"), _lib(b))
+        if spec is not None and spec.hints in REFITTED and step.get("keep") is None:
+            errors.append(
+                f"{ref or 'a step without a ref'}: set `keep` -- the app drops unsound drivers from this fit, so it must know which ones "
+                "the user said the model has: those named as the model's drivers in the goal, the plan or an answer. "
+                "[] if they were only candidates, or the choice was left to you"
+            )
+    return errors
 
 
 def _kept_steps(b: AgentBuild, stage: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -968,19 +996,27 @@ def _rewire(b: AgentBuild, step: dict[str, Any], bid: str, built: dict[str, str]
             connect(b, src, inp["from_port"], bid, inp["port"])
 
 
+def _kept(features: list[str], named: set[str]) -> list[str]:
+    """The features `keep` names, by their own name or their driver's
+    (interest_rate for interest_rate_woe)."""
+    return [f for f in features if f in named or re.sub(r"_(woe|tm)$", "", f) in named]
+
+
 def _refit(b: AgentBuild, step: dict[str, Any], bid: str, ran: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """Refit a regression until it's sound: while a feature has the wrong
     sign or isn't significant, drop the worst one (hint_rules.next_drop)
     and run the block again, the way a modeller would -- here rather than
     by the model, since each refit would cost it a round trip. The block
-    ends up with the final feature list in its params. Returns the last
-    run and what was dropped, in order."""
+    ends up with the final feature list in its params. Features in the
+    step's `keep` stay, and the run's hints then say what is wrong with
+    them instead of advising to drop them. Returns the last run and what
+    was dropped, in order."""
     dropped: list[dict[str, str]] = []
     block = b.session.graph.blocks[bid]
     rule = getattr(block.resolve(), "hints", None)
     if not b.options.decision_hints or rule not in REFITTED:
         return ran, dropped
-    keep = step.get("keep") or []
+    named = set(step.get("keep") or [])
     while True:
         b.check_stop()
         if ran["status"] == "green":
@@ -991,7 +1027,10 @@ def _refit(b: AgentBuild, step: dict[str, Any], bid: str, ran: dict[str, Any]) -
                 except ToolError:
                     return ran, dropped
             features = list((outputs["model"] or {}).get("features") or [])
+            keep = _kept(features, named)
             drop = next_drop(rule, outputs, keep)
+            if drop is None and keep:
+                ran = {**ran, "next": kept_hints(rule, outputs, ran.get("next") or [])}
         elif "singular matrix" in (ran.get("error") or "").lower():
             # Two features that are the same one: no fit to judge by.
             features = list(block.params.get("features") or [])
@@ -1000,7 +1039,7 @@ def _refit(b: AgentBuild, step: dict[str, Any], bid: str, ran: dict[str, Any]) -
                 data = b.current_output(wire.from_block, wire.from_port)[1] if wire else None
             except ToolError:
                 data = None
-            drop = duplicated(data, features, keep)
+            drop = duplicated(data, features, _kept(features, named))
         else:
             return ran, dropped
         if drop is None or drop[0] not in features or len(features) < 2:

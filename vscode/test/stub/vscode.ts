@@ -74,7 +74,10 @@ export const answers: Array<string | undefined> = []
 
 export const window = {
   showInformationMessage: async () => answers.shift(),
+  showWarningMessage: async () => answers.shift(),
 }
+
+export const commands = { executeCommand: async () => undefined }
 
 export const Uri = {
   file: (fsPath: string) => ({ fsPath }),

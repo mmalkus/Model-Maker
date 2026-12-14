@@ -56,6 +56,11 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _written(path):
+    """The file exists and has its text: it is created first, empty."""
+    return path.exists() and bool(path.read_text())
+
+
 def _until(cond, timeout=20.0):
     deadline = time.monotonic() + timeout
     while not cond():
@@ -352,7 +357,7 @@ def test_the_agent_killed_mid_task_gives_crashed_results_then_recovers(tmp_path,
     out: list = []
     t = threading.Thread(target=lambda: out.extend(remote.wait(handles, threading.Event(), max_concurrent=1)))
     t.start()
-    assert _until(pidfile.exists)
+    assert _until(lambda: _written(pidfile))
     agent = remote.agent_pid
     task_pid = int(pidfile.read_text())
     os.kill(agent, signal.SIGKILL)
@@ -375,7 +380,7 @@ def test_cancel_through_the_agent_kills_a_task_that_ignores_sigterm(tmp_path, re
     )
     pidfile = tmp_path / "pid"
     cancel = threading.Event()
-    threading.Thread(target=lambda: (_until(pidfile.exists), cancel.set()), daemon=True).start()
+    threading.Thread(target=lambda: (_until(lambda: _written(pidfile)), cancel.set()), daemon=True).start()
     start = time.monotonic()
     with pytest.raises(TaskCancelled):
         remote.wait([remote.submit(_call(code, path=str(pidfile)))], cancel)
@@ -424,7 +429,7 @@ def test_nothing_outlives_the_client(tmp_path, how):
     out: list = []
     t = threading.Thread(target=lambda: out.extend(ex.wait([ex.submit(_call(code, path=str(pidfile)))], threading.Event())))
     t.start()
-    assert _until(pidfile.exists)
+    assert _until(lambda: _written(pidfile))
     agent = ex.agent_pid
     assert _until(lambda: len(_children(agent)) >= 2)  # the task and its replacement spare
     processes = [agent, *_children(agent)]

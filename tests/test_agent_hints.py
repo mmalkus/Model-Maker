@@ -449,7 +449,7 @@ def test_next_drop_takes_the_worst_feature_and_respects_keep():
     assert next_drop("lgd_regression", twins)[0] == "b_tm"
 
 
-def _noisy_steps(anchor, **fit):
+def _noisy_steps(anchor, keep=()):
     """A fit on a real driver, a copy of it, and a column of noise."""
     return [
         {"ref": "f1", "category": "derive_columns", "name": "extra", "why": "w",
@@ -458,7 +458,7 @@ def _noisy_steps(anchor, **fit):
              "noise": "((employment_years * 7919 + credit_score * 104729) % 101) / 101.0",
          }},
          "inputs": [{"port": "df", "from": anchor, "from_port": "out"}]},
-        {"ref": "f2", "category": "logistic_regression", "name": "fit", "why": "w", **fit,
+        {"ref": "f2", "category": "logistic_regression", "name": "fit", "why": "w", "keep": list(keep),
          "params": {"target": "default_flag", "features": ["credit_score", "score_copy", "noise"]},
          "inputs": [{"port": "df", "from": "f1", "from_port": "out"}]},
     ]
@@ -485,7 +485,100 @@ def test_a_planned_fit_keeps_what_the_user_wants_in(prepared):
     b = staged(session, anchor)
     out = b.call_tool("plan_stage", {"steps": _noisy_steps(anchor, keep=["noise"])})
     assert out["ok"], out
-    assert out["steps"][-1]["refits"]["features"] == ["credit_score", "noise"]
+    fit = out["steps"][-1]
+    assert fit["refits"]["features"] == ["credit_score", "noise"]
+    # The result says what's wrong with it, and no longer to drop it.
+    assert len(fit["next"]) == 1 and fit["next"][0].startswith("noise: not significant"), fit["next"]
+
+
+def test_a_kept_drivers_hint_leaves_the_fits_other_hints():
+    from modelmaker.agent.hint_rules import kept_hints
+
+    fit = _fit({"a_tm": 1.0, "b_tm": 1.0}, {"a_tm": 0.001, "b_tm": 0.6})
+    fit["model"]["converged"] = False
+    hints = decision_hints("lgd_regression", fit) + ["out is large"]
+    assert any(h.startswith("Drop b_tm") for h in hints)
+    kept = kept_hints("lgd_regression", fit, hints)
+    assert len(kept) == 3, kept
+    assert kept[0].startswith("b_tm: not significant") and "didn't converge" in kept[1] and kept[2] == "out is large"
+    # Nothing unsound: the hints stay as they are.
+    sound = _fit({"a_tm": 1.0}, {"a_tm": 0.001})
+    assert kept_hints("lgd_regression", sound, ["x"]) == ["x"]
+
+
+def test_a_step_without_a_ref_gets_the_plans_problems(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    steps = _noisy_steps(anchor)
+    del steps[1]["ref"], steps[1]["keep"]
+    error = b.call_tool("plan_stage", {"steps": steps})["error"]
+    assert "ref must be unique" in error and "set `keep`" in error, error
+
+
+def test_a_step_with_a_malformed_category_gets_the_plans_problems(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    for category in (["logistic_regression"], {"id": "x"}, None):
+        steps = _noisy_steps(anchor)
+        steps[1]["category"] = category
+        error = b.call_tool("plan_stage", {"steps": steps})["error"]
+        assert "stage plan has problems" in error and "step f2: unknown category" in error, error
+
+
+def test_a_step_with_a_malformed_ref_gets_the_plans_problems(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    for ref in (["f2"], {"id": "f2"}, 2, [], {}):
+        steps = _noisy_steps(anchor)
+        steps[1]["ref"] = ref
+        error = b.call_tool("plan_stage", {"steps": steps})["error"]
+        assert "stage plan has problems" in error and "step 1: ref must be text" in error, error
+
+
+def test_a_library_copy_of_a_fit_must_say_what_to_keep(prepared, monkeypatch):
+    import dataclasses
+
+    from modelmaker.agent import catalogue
+
+    session, anchor = prepared
+    b = staged(session, anchor)
+    lookup = catalogue.lookup
+    mine = dataclasses.replace(lookup("logistic_regression"), id="my_fit")
+    monkeypatch.setattr(catalogue, "lookup", lambda c, lib=True: mine if c == "my_fit" else lookup(c, lib))
+    steps = _noisy_steps(anchor)
+    steps[1]["category"] = "my_fit"
+    del steps[1]["keep"]
+    assert "f2: set `keep`" in b.call_tool("plan_stage", {"steps": steps})["error"]
+
+
+def test_a_refitted_step_must_say_which_drivers_are_the_users(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    steps = _noisy_steps(anchor)
+    del steps[1]["keep"]
+    out = b.call_tool("plan_stage", {"steps": steps})
+    assert "f2: set `keep`" in out["error"] and "f1" not in out["error"], out
+    assert b.call_tool("plan_stage", {"steps": _noisy_steps(anchor, keep=["noise"])})["ok"]
+    # Planned again without it, the step keeps its answer.
+    assert b.call_tool("plan_stage", {"steps": steps[1:]})["ok"]
+    assert b.current_stage["plan"]["steps"][-1]["keep"] == ["noise"]
+    # With the app's refitting off, nothing to ask.
+    b.options.decision_hints = False
+    assert "keep" not in (b.call_tool("plan_stage", {"steps": [{**steps[1], "ref": "f3"}]}).get("error") or "")
+
+
+def test_keep_takes_the_drivers_plain_name():
+    from modelmaker.agent.tools import _kept
+
+    assert _kept(["dti_woe", "age_tm", "age_group_woe", "x"], {"dti", "age", "x"}) == ["dti_woe", "age_tm", "x"]
+
+
+def test_the_prompt_protects_drivers_the_user_names(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    assert "list exactly those in the step's `keep`" in prompts.build_system(b)
+    b.options.decision_hints = False
+    assert "Never drop one the user said the model has" in prompts.build_system(b)
 
 
 def test_no_refits_with_hints_off(prepared):
@@ -519,7 +612,7 @@ def test_a_fit_with_a_singular_matrix_drops_the_copy_and_refits(prepared, monkey
         {"ref": "f1", "category": "derive_columns", "name": "extra", "why": "w",
          "params": {"expressions": {"lgd": lgd, "score_copy": "credit_score"}},
          "inputs": [{"port": "df", "from": anchor, "from_port": "out"}]},
-        {"ref": "f2", "category": "lgd_regression", "name": "fit", "why": "w",
+        {"ref": "f2", "category": "lgd_regression", "name": "fit", "why": "w", "keep": [],
          "params": {"target": "lgd", "features": ["credit_score", "score_copy"]},
          "inputs": [{"port": "df", "from": "f1", "from_port": "out"}]},
     ]})

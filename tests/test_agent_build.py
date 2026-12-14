@@ -116,7 +116,7 @@ def plan_one_stage(call):
 EST_STEPS = [
     {"ref": "s1", "category": "train_test_split", "name": "split", "params": {"seed": 1}, "why": "holdout",
      "inputs": [{"port": "df", "from": "ANCHOR", "from_port": "out"}]},
-    {"ref": "s2", "category": "logistic_regression", "name": "pd model", "params": {"features": FEATURES}, "why": "goal",
+    {"ref": "s2", "category": "logistic_regression", "name": "pd model", "params": {"features": FEATURES}, "keep": [], "why": "goal",
      "inputs": [{"port": "df", "from": "s1", "from_port": "train"}]},
 ]
 

@@ -32,7 +32,9 @@ before(async () => {
     cwd: folder,
     env: { ...process.env, MODELMAKER_PORT: String(port), MODELMAKER_AUTH_TOKEN: 'test-token', MODELMAKER_CACHE_DIR: path.join(folder, '.cache') },
     stdio: 'ignore',
-    detached: true,
+    // As src/backend.ts does: detached on Windows opens a console window.
+    detached: process.platform !== 'win32',
+    windowsHide: true,
   })
   backend = new Backend(folder, python, port, 'test-token', proc)
   for (let i = 0; i < 240; i++) {
@@ -77,9 +79,9 @@ test('edits, runs, summarizes and compiles', opts, async () => {
   const blocked = await call('modelmaker_run', { block: added.id })
   assert.equal(blocked.blocks[0].status, 'red')
   assert.match(blocked.next, /run the whole pipeline/)
-  await call('modelmaker_run', {})
+  const all = await call('modelmaker_run', {})
   const run = await call('modelmaker_run', { block: added.id })
-  assert.equal(run.blocks[0].status, 'green', JSON.stringify(run))
+  assert.equal(run.blocks[0].status, 'green', JSON.stringify([all, run]))
 
   const out = await call('modelmaker_get_output_summary', { block: added.id, port: 'test' })
   assert.equal(out.type, 'dataframe')

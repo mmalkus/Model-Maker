@@ -46,6 +46,8 @@ const edgeTypes = { dataWire: DataWireEdge }
 // Build phases during which the server refuses user edits (see api.py's
 // agent canvas lock) -- mirrored here only to say so up front.
 const BUILD_LOCKING = new Set(['building', 'awaiting_input', 'awaiting_stage_review', 'final_run'])
+// ... and those in which it moves on by itself.
+const BUILD_WORKING = new Set(['planning', 'building', 'final_run'])
 const BUILD_TERMINAL = new Set(['done', 'done_with_errors', 'stopped', 'failed', 'discarded'])
 const BUILD_BLOCK_TOOLS = new Set(['add_block', 'create_library_block', 'run_to', 'set_params', 'update_library_block', 'connect'])
 
@@ -161,6 +163,29 @@ function AppInner() {
       .then((s) => setBuild(s.build))
       .catch(() => {})
   }, [])
+
+  // In VS Code the AI builder is a view of its own (AgentPage.tsx), which
+  // says when its build moved on; while the build works, the canvas follows
+  // it, for the planned blocks, the highlight and the lock.
+  const buildAt = useRef<{ id: string | null; cursor: number }>({ id: null, cursor: 0 })
+  const [buildBusy, setBuildBusy] = useState(false)
+  const followBuild = useCallback(() => {
+    api
+      .agentCurrent(buildAt.current.cursor)
+      .then((s) => {
+        const sameBuild = s.build?.id === buildAt.current.id
+        buildAt.current = { id: s.build?.id ?? null, cursor: sameBuild ? (s.build?.next_cursor ?? 0) : 0 }
+        setBuildBusy(Boolean(s.busy))
+        setBuild(s.build)
+      })
+      .catch(() => {})
+  }, [])
+  const followingBuild = lean && build != null && !BUILD_TERMINAL.has(build.phase) && (buildBusy || BUILD_WORKING.has(build.phase))
+  useEffect(() => {
+    if (!followingBuild) return
+    const id = setInterval(followBuild, 1000)
+    return () => clearInterval(id)
+  }, [followingBuild, followBuild])
 
   const onViewPort = useCallback((blockId: string, port: string, portType: PortType) => {
     setSelectedPort({ blockId, port, portType })
@@ -366,7 +391,7 @@ function AppInner() {
   projectPathRef.current = graph?.project_path ?? null
   useEffect(
     () =>
-      host.onEvent(({ name }) => {
+      host.onEvent(({ name, data }) => {
         const path = projectPathRef.current
         if (name === 'save' && path)
           api
@@ -376,8 +401,12 @@ function AppInner() {
         else if (name === 'reload' && path) api.load(path).then(reload).catch((e) => host.notify((e as Error).message))
         // The backend's graph changed underneath (a Copilot Chat tool edit).
         else if (name === 'refresh') reloadFollow()
+        // The Agent view (AgentPage.tsx): its build moved on, or it asks
+        // for a build's report, which needs the canvas's room.
+        else if (name === 'buildChanged') followBuild()
+        else if (name === 'openReport') setReportBuildId((data as { buildId: string }).buildId)
       }),
-    [reload, reloadFollow],
+    [reload, reloadFollow, followBuild],
   )
   useEffect(() => {
     if (host.kind !== 'vscode') return
@@ -714,6 +743,11 @@ function AppInner() {
     return ids.length > 0 ? ids : selectedId ? [selectedId] : []
   }, [blockNodes, selectedId])
 
+  // The Agent view builds from the blocks selected here.
+  const selectionKey = selectedIds.join(' ')
+  useEffect(() => {
+    if (lean) host.post('selection', { ids: selectionKey ? selectionKey.split(' ') : [] })
+  }, [lean, selectionKey])
   const buildLive = build != null && !BUILD_TERMINAL.has(build.phase)
   const canvasLocked = build != null && BUILD_LOCKING.has(build.phase)
 
@@ -1032,11 +1066,11 @@ function AppInner() {
                   AI is editing -- canvas read-only
                 </span>
               )}
-              {/* In VS Code the assistant beside the canvas (Copilot, Claude Code) builds. */}
-              {has('ai_builder') && !lean && (
+              {/* In VS Code it opens the Agent view, beside the canvas. */}
+              {has('ai_builder') && (
                 <button
                   className={buildOpen ? undefined : 'brand-primary'}
-                  onClick={() => setBuildOpen((o) => !o)}
+                  onClick={() => (lean ? host.post('openAgent') : setBuildOpen((o) => !o))}
                   title="Have an AI plan and build a model from the selected blocks"
                 >
                   {buildLive && !buildOpen ? 'AI build in progress…' : 'Build with AI'}

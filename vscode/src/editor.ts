@@ -23,6 +23,11 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
   private readonly recovering = new Set<string>()
   private active: vscode.WebviewPanel | undefined
   private lastActive: vscode.WebviewPanel | undefined
+  // The blocks selected on each folder's canvas, for the Agent view.
+  private readonly selections = new Map<string, string[]>()
+  private readonly canvasEmitter = new vscode.EventEmitter<void>()
+  /** Fires when a canvas opens, closes or comes to the front. */
+  readonly onDidChangeCanvas = this.canvasEmitter.event
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -67,6 +72,22 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
   /** The library tab's opener (library.ts), for the canvas's Library button. */
   onOpenLibrary?: (folder: string, view: unknown) => void
 
+  /** The Agent view's hooks (agent.ts): a canvas's selection changed, its
+   * Build with AI button, and whether a folder's backend holds work that
+   * model.json doesn't (a running build's, or one that couldn't be saved)
+   * -- reopening the canvas must not reload the project. */
+  onSelection?: (folder: string, ids: string[]) => void
+  onOpenAgent?: () => void
+  holdsWork?: (folder: string) => Promise<boolean>
+
+  selection(folder: string): string[] {
+    return this.selections.get(folder) ?? []
+  }
+
+  isOpen(folder: string): boolean {
+    return !!this.panels.get(folder)?.size
+  }
+
   /** Sends an event to a folder's canvases; false when none is open. */
   postToCanvas(folder: string, name: string, data?: unknown): boolean {
     const panels = this.panels.get(folder)
@@ -109,6 +130,12 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
         onSaved: () => (lastSave = Date.now()),
         onPost: (name, data) => {
           if (name === 'openLibrary') this.onOpenLibrary?.(folder, data)
+          if (name === 'openAgent') this.onOpenAgent?.()
+          if (name === 'selection') {
+            const ids = (data as { ids: string[] }).ids
+            this.selections.set(folder, ids)
+            this.onSelection?.(folder, ids)
+          }
           if (name === 'backendLost') void this.recover(panel, folder, Boolean((data as { manual?: boolean } | undefined)?.manual))
         },
       }),
@@ -118,6 +145,7 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
           this.active = this.lastActive = panel
           this.discovery?.touch(folder)
         } else if (this.active === panel) this.active = undefined
+        this.canvasEmitter.fire()
       }),
     ]
     panel.onDidDispose(() => {
@@ -126,11 +154,15 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
       if (set.size === 0) this.discovery?.withdraw(folder)
       if (this.active === panel) this.active = undefined
       if (this.lastActive === panel) this.lastActive = undefined
+      if (set.size === 0) this.selections.delete(folder)
+      // Before the release, so the Agent view can keep a building backend.
+      this.canvasEmitter.fire()
       this.backends.release(folder)
     })
+    this.canvasEmitter.fire()
 
     panel.webview.html = loadingHtml(`Starting the Model-Maker backend for ${path.basename(folder)}…`)
-    await this.render(panel, folder, true)
+    await this.render(panel, folder, true, async () => !(await this.holdsWork?.(folder)))
   }
 
   /** The canvas can't reach its backend: it was stopped (VS Code
@@ -213,12 +245,13 @@ export class ModelEditorProvider implements vscode.CustomReadonlyEditorProvider 
   }
 
   /** Points the page at the folder's backend; with `load` (the default)
-   * the backend first (re)loads the project from model.json. */
-  private async render(panel: vscode.WebviewPanel, folder: string, first = false, load = true) {
+   * the backend first (re)loads the project from model.json. A function is
+   * asked once this holds the backend. */
+  private async render(panel: vscode.WebviewPanel, folder: string, first = false, load: boolean | (() => Promise<boolean>) = true) {
     let backend: Backend | undefined
     try {
       backend = await (first ? this.backends.acquire(folder) : this.backends.acquire(folder).finally(() => this.backends.release(folder)))
-      if (load) await backend.json('/project/load', { method: 'POST', body: { path: folder } })
+      if (typeof load === 'function' ? await load() : load) await backend.json('/project/load', { method: 'POST', body: { path: folder } })
     } catch (e) {
       // Restarted meanwhile: the restart renders the new one.
       if (backend?.stopped) return

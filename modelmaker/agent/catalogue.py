@@ -119,6 +119,8 @@ def available(include_library: bool = True) -> dict[str, BlockDefinition]:
 
 
 def lookup(category: str, include_library: bool = True) -> BlockDefinition | None:
+    if not isinstance(category, str):  # a model's malformed call
+        return None
     ensure_blocks_registered()
     if category in BLOCK_REGISTRY:
         d = BLOCK_REGISTRY[category]
@@ -157,7 +159,7 @@ def unknown_category_hint(category: str, include_library: bool = True) -> str:
     import difflib
 
     ensure_blocks_registered()
-    if category in TAGS or category == LIBRARY_TAG:
+    if isinstance(category, str) and (category in TAGS or category == LIBRARY_TAG):
         return f" -- that's a tag, not a block; its blocks are: {', '.join(tag_block_names(category, include_library))}"
     names = [c for c in available(include_library) if c not in AGENT_DISALLOWED]
     close = difflib.get_close_matches(str(category), names, n=3, cutoff=0.5)

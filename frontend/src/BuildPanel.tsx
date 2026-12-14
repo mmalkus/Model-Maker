@@ -58,11 +58,19 @@ type Props = {
   llmSettings: LLMSettingsOut | null
   onChanged: () => void
   onBuild: (build: BuildOut | null) => void
-  onClose: () => void
+  // Left out where the panel is a page of its own (VS Code's Agent view),
+  // which then fills its window.
+  onClose?: () => void
   onOpenReport: (buildId: string) => void
+  // Where to remember a goal being typed, so it survives the page reloading
+  // (VS Code's Agent view does, to follow another project).
+  draftKey?: string
 }
 
-export function BuildPanel({ graph, selectedIds, llmSettings, onChanged, onBuild, onClose, onOpenReport }: Props) {
+const asPanel: React.CSSProperties = { width: 380, borderLeft: '1px solid var(--mm-border)' }
+const asPage: React.CSSProperties = { width: '100%', background: 'var(--mm-bg-subtle)', height: '100%', boxSizing: 'border-box' }
+
+export function BuildPanel({ graph, selectedIds, llmSettings, onChanged, onBuild, onClose, onOpenReport, draftKey }: Props) {
   const [build, setBuild] = useState<BuildOut | null>(null)
   const [events, setEvents] = useState<BuildEvent[]>([])
   const [busy, setBusy] = useState(false)
@@ -131,12 +139,14 @@ export function BuildPanel({ graph, selectedIds, llmSettings, onChanged, onBuild
   )
 
   return (
-    <div style={{ width: 380, borderLeft: '1px solid var(--mm-border)', padding: 12, overflowY: 'auto', fontSize: 12, display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
-        <strong style={{ fontSize: 14 }}>Build with AI</strong>
-        <span style={{ flex: 1 }} />
-        <button onClick={onClose} title="Close (the build keeps going)">×</button>
-      </div>
+    <div style={{ ...(onClose ? asPanel : asPage), padding: 12, overflowY: 'auto', fontSize: 12, display: 'flex', flexDirection: 'column' }}>
+      {onClose && (
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+          <strong style={{ fontSize: 14 }}>Build with AI</strong>
+          <span style={{ flex: 1 }} />
+          <button onClick={onClose} title="Close (the build keeps going)">×</button>
+        </div>
+      )}
       {error && <div style={{ ...box, borderColor: 'var(--mm-error-border)', background: 'var(--mm-error-bg)', color: 'var(--mm-error)' }}>{error}</div>}
 
       {!build || TERMINAL.has(build.phase) ? (
@@ -148,7 +158,19 @@ export function BuildPanel({ graph, selectedIds, llmSettings, onChanged, onBuild
             onContinue={(id, text) => act(() => api.agentContinue(id, text))}
           />
           <BuildReportList refreshKey={`${build?.id}:${build?.phase}:${graph.can_undo}:${graph.can_redo}`} onOpen={onOpenReport} />
-          <StartForm graph={graph} selectedIds={selectedIds} llmSettings={llmSettings} onStart={(body) => act(() => api.agentStart(body))} />
+          <StartForm
+            graph={graph}
+            selectedIds={selectedIds}
+            llmSettings={llmSettings}
+            draftKey={draftKey}
+            onStart={(body) =>
+              act(async () => {
+                const started = await api.agentStart(body)
+                if (draftKey) host.setState(draftKey, '')
+                return started
+              })
+            }
+          />
         </>
       ) : (
         <>
@@ -187,14 +209,16 @@ function StartForm({
   graph,
   selectedIds,
   llmSettings,
+  draftKey,
   onStart,
 }: {
   graph: GraphOut
   selectedIds: string[]
   llmSettings: LLMSettingsOut | null
+  draftKey?: string
   onStart: (body: StartBody) => void
 }) {
-  const [goal, setGoal] = useState('')
+  const [goal, setGoal] = useState(() => (draftKey && host.getState(draftKey)) || '')
   const [planLlm, setPlanLlm] = useState<{ provider: string; model: string }>({ provider: '', model: '' })
   const [buildLlm, setBuildLlm] = useState<{ provider: string; model: string }>({ provider: '', model: '' })
   const [fullRun, setFullRun] = useState(true)
@@ -211,7 +235,10 @@ function StartForm({
       <div style={label}>What should the AI build?</div>
       <textarea
         value={goal}
-        onChange={(e) => setGoal(e.target.value)}
+        onChange={(e) => {
+          setGoal(e.target.value)
+          if (draftKey) host.setState(draftKey, e.target.value)
+        }}
         rows={4}
         style={{ width: '100%', boxSizing: 'border-box' }}
         placeholder="e.g. PD model: logistic regression on WoE-transformed features, out-of-time validation on 2023, master scale with 10 grades"

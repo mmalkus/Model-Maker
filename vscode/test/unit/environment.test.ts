@@ -36,7 +36,7 @@ test('interpreter: your Python, with the bundled Model-Maker', opts, async () =>
   const port = 19000 + Math.floor(Math.random() * 1000)
   const cwd = mkdtempSync(path.join(tmpdir(), 'mm-proj-'))
   const proc = spawn(runtime.python, ['-c', 'from modelmaker.api import main; main()'], {
-    cwd, env: { ...process.env, ...runtime.env, MODELMAKER_PORT: String(port), MODELMAKER_CACHE_DIR: path.join(cwd, '.c') }, stdio: 'ignore',
+    cwd, env: { ...process.env, ...runtime.env, MODELMAKER_PORT: String(port), MODELMAKER_CACHE_DIR: path.join(cwd, '.c') }, stdio: 'ignore', windowsHide: true,
   })
   try {
     let version: { version?: string } = {}
