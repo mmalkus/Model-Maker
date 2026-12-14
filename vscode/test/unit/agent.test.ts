@@ -47,7 +47,7 @@ function setUp({ failing = [] as string[], saveFails = false } = {}) {
         stopped: false,
         json: async (p: string) => {
           calls.push(`${path.basename(f)}:${p}`)
-          if (p === '/agent/builds/current') return { build: { phase } }
+          if (p === '/agent/builds/current?cursor=1000000000') return { build: { phase } }
           if (p === '/project/save') {
             if (saveFails) throw new Error('disk full')
             dirty = false

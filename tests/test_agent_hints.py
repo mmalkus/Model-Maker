@@ -525,6 +525,16 @@ def test_a_step_with_a_malformed_category_gets_the_plans_problems(prepared):
         assert "stage plan has problems" in error and "step f2: unknown category" in error, error
 
 
+def test_a_step_with_a_malformed_ref_gets_the_plans_problems(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    for ref in (["f2"], {"id": "f2"}, 2):
+        steps = _noisy_steps(anchor)
+        steps[1]["ref"] = ref
+        error = b.call_tool("plan_stage", {"steps": steps})["error"]
+        assert "stage plan has problems" in error and "step 1: ref must be text" in error, error
+
+
 def test_a_library_copy_of_a_fit_must_say_what_to_keep(prepared, monkeypatch):
     import dataclasses
 

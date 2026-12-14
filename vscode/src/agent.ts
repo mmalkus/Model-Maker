@@ -12,6 +12,9 @@ import { loadingHtml, type ModelEditorProvider, VIEW_TYPE, webviewHtml } from '.
 
 export const AGENT_VIEW_ID = 'modelmaker.agent'
 
+// A cursor past any build's events, to leave them out of the answer.
+const NO_EVENTS = 1e9
+
 // The phases a build doesn't leave (as in AgentPage.tsx).
 const OVER = new Set(['done', 'done_with_errors', 'stopped', 'failed', 'discarded'])
 
@@ -103,7 +106,7 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
   /** With no page to say how the build goes, this asks the backend. */
   private watch(folder: string, showing: number) {
     this.watching = setTimeout(async () => {
-      if (await this.look(folder, showing)) this.watch(folder, showing)
+      if (showing === this.showing && (await this.look(folder, showing))) this.watch(folder, showing)
     }, this.watchMs)
   }
 
@@ -112,7 +115,7 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
   private async look(folder: string, showing: number): Promise<boolean> {
     let over: boolean
     try {
-      const { build } = await (await this.backend(folder)).json<{ build: { phase: string } | null }>('/agent/builds/current')
+      const { build } = await (await this.backend(folder)).json<{ build: { phase: string } | null }>(`/agent/builds/current?cursor=${NO_EVENTS}`)
       over = !build || OVER.has(build.phase)
     } catch {
       return showing === this.showing
