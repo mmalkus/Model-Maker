@@ -658,7 +658,7 @@ def validate_steps(b: AgentBuild, steps: list[dict[str, Any]]) -> list[str]:
     whole build. Fills in a missing lane with the current stage's, and the
     block id for an input naming a step built earlier."""
     graph = b.session.graph
-    malformed = [f"step {i}: ref must be text, not {step['ref']!r}" for i, step in enumerate(steps) if not isinstance(step.get("ref") or "", str)]
+    malformed = [f"step {i}: ref must be text, not {step['ref']!r}" for i, step in enumerate(steps) if not isinstance(step.get("ref"), str | None)]
     if malformed:  # refs tie the steps together: nothing else can be checked
         return malformed
     built = _step_blocks(b)
@@ -878,7 +878,7 @@ def plan_stage(b: AgentBuild, steps: list[dict[str, Any]], build: bool = True) -
     # The plan follows later fixes and refits; the logged call must not.
     steps = copy.deepcopy(steps)
     errors = validate_steps(b, steps)
-    if all(isinstance(s.get("ref") or "", str) for s in steps):
+    if all(isinstance(s.get("ref"), str | None) for s in steps):
         errors += _unstated_keep(b, stage, steps)
     if errors:
         raise ToolError("stage plan has problems -- none of this call was planned or built, so fix them and send all its steps again:\n- " + "\n- ".join(errors))

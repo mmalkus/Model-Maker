@@ -528,7 +528,7 @@ def test_a_step_with_a_malformed_category_gets_the_plans_problems(prepared):
 def test_a_step_with_a_malformed_ref_gets_the_plans_problems(prepared):
     session, anchor = prepared
     b = staged(session, anchor)
-    for ref in (["f2"], {"id": "f2"}, 2):
+    for ref in (["f2"], {"id": "f2"}, 2, [], {}):
         steps = _noisy_steps(anchor)
         steps[1]["ref"] = ref
         error = b.call_tool("plan_stage", {"steps": steps})["error"]
