@@ -1222,7 +1222,7 @@ def _drafts_file(b: AgentBuild) -> str:
 # a model loading the user's files by this route, not a sandbox.
 _SAMPLE_IMPORTS = frozenset({"polars", "numpy", "math", "random", "datetime", "statistics", "itertools", "string"})
 _READ_NAMES = frozenset({"open", "exec", "eval", "compile", "__import__", "getattr", "globals", "vars", "__builtins__"})
-_READ_ATTRS = re.compile(r"^(read_\w+|scan_\w+|load|loadtxt|genfromtxt|fromfile|memmap|open|deserialize|DataSource|SQLContext|sql|__\w+__)$")
+_READ_ATTRS = re.compile(r"^(read_\w+|scan_\w+|load|loadtxt|genfromtxt|fromfile|fromregex|memmap|open|deserialize|DataSource|SQLContext|sql|__\w+__)$")
 
 
 def _check_sample_code(code: str) -> None:
@@ -1238,7 +1238,7 @@ def _check_sample_code(code: str) -> None:
                 bad = n.module or "."
             else:
                 bad = next((a.name for a in n.names if a.name == "*" or _READ_ATTRS.match(a.name)), None)
-        elif isinstance(n, ast.Name) and n.id in _READ_NAMES:
+        elif isinstance(n, ast.Name) and (n.id in _READ_NAMES or _READ_ATTRS.match(n.id) and n.id.startswith("__")):
             bad = n.id
         elif isinstance(n, ast.Attribute) and _READ_ATTRS.match(n.attr):
             bad = n.attr

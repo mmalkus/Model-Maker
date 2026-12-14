@@ -1568,6 +1568,9 @@ def test_a_build_can_write_a_sample_data_block_and_later_builds_reuse_it(prepare
         "from polars import read_csv as r",
         "import numpy as np; np.load('x.npy')",
         "__import__('os')",
+        "import numpy as np; np.fromregex('x.csv', 'a', [('a', int)])",
+        "__loader__.get_data('x.csv')",
+        "__spec__.loader.get_data('x.csv')",
     ],
 )
 def test_a_sample_data_block_cannot_read_data(prepared, line):

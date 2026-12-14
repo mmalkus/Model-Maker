@@ -496,3 +496,34 @@ def test_no_refits_with_hints_off(prepared):
     steps[1]["params"]["features"] = ["credit_score", "noise"]
     out = b.call_tool("plan_stage", {"steps": steps})
     assert out["ok"] and "refits" not in out["steps"][-1]
+
+
+def test_a_fit_with_a_singular_matrix_drops_the_copy_and_refits(prepared, monkeypatch):
+    # Whether an exact copy makes the matrix exactly singular is up to
+    # rounding, so the failure itself is staged.
+    from modelmaker.agent import tools
+
+    session, anchor = prepared
+    b = staged(session, anchor)
+    real, failed = tools.run_to, []
+
+    def run_to(build, block, *args, **kwargs):
+        if {"credit_score", "score_copy"} <= set(session.graph.blocks[block].params.get("features") or []):
+            failed.append(block)
+            return {"status": "red", "error": "RuntimeError: LinAlgError: Singular matrix"}
+        return real(build, block, *args, **kwargs)
+
+    monkeypatch.setattr(tools, "run_to", run_to)
+    lgd = "(credit_score - 300) / 1200.0 + ((age * 17 + credit_score * 31) % 97) / 400.0"
+    out = b.call_tool("plan_stage", {"steps": [
+        {"ref": "f1", "category": "derive_columns", "name": "extra", "why": "w",
+         "params": {"expressions": {"lgd": lgd, "score_copy": "credit_score"}},
+         "inputs": [{"port": "df", "from": anchor, "from_port": "out"}]},
+        {"ref": "f2", "category": "lgd_regression", "name": "fit", "why": "w",
+         "params": {"target": "lgd", "features": ["credit_score", "score_copy"]},
+         "inputs": [{"port": "df", "from": "f1", "from_port": "out"}]},
+    ]})
+    assert out["ok"] and len(failed) == 1, out
+    fit = out["steps"][-1]
+    assert fit["status"] == "green" and fit["refits"]["features"] == ["credit_score"]
+    assert fit["refits"]["dropped"][0]["feature"] == "score_copy"

@@ -52,7 +52,6 @@ AGENT_DISALLOWED: dict[str, str] = {
 SAMPLE_DATA_TAG = "sample_data"
 
 TAGS: dict[str, str] = {
-    SAMPLE_DATA_TAG: "synthetic data to try things out on -- never a stand-in for the user's real data",
     "data_prep": "row/column transformations: derive, filter, select, join, aggregate, encode, treat missings, exclusions",
     "sampling": "train/test and out-of-time splits",
     "data_quality": "profiling, data quality rules, missing values, exclusion waterfalls, target over time",
@@ -71,6 +70,7 @@ TAGS: dict[str, str] = {
     "distributions": "fit and sample parametric distributions, dependency structures, risk measures",
     "proxy_models": "surrogate valuation functions: fit, evaluate, validate, var-covar",
     "output": "tables, values and charts to report",
+    SAMPLE_DATA_TAG: "synthetic data to try things out on -- never a stand-in for the user's real data",
 }
 
 
