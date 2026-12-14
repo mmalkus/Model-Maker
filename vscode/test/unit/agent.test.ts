@@ -20,6 +20,7 @@ function setUp({ failing = [] as string[], saveFails = false } = {}) {
   const calls: string[] = []
   const refs = new Map<string, number>()
   let dirty = true
+  let phase = 'building'
   let disposeView: () => void = () => {}
   let front: string | undefined
   let fromPage: (msg: unknown) => void = () => {}
@@ -46,6 +47,7 @@ function setUp({ failing = [] as string[], saveFails = false } = {}) {
         stopped: false,
         json: async (p: string) => {
           calls.push(`${path.basename(f)}:${p}`)
+          if (p === '/agent/builds/current') return { build: { phase } }
           if (p === '/project/save') {
             if (saveFails) throw new Error('disk full')
             dirty = false
@@ -76,7 +78,7 @@ function setUp({ failing = [] as string[], saveFails = false } = {}) {
     },
   }
   const context = { subscriptions: [], extensionUri: { fsPath: '/ext' } }
-  const agent = new AgentView(context as never, backends as never, editor as never, { appendLine: () => {} } as never)
+  const agent = new AgentView(context as never, backends as never, editor as never, { appendLine: () => {} } as never, 20)
   return {
     view, toCanvas, toPage, calls, refs, editor, open,
     start: async (f?: string) => {
@@ -84,6 +86,17 @@ function setUp({ failing = [] as string[], saveFails = false } = {}) {
       front = f
       agent.resolveWebviewView(view as never)
       await settle()
+    },
+    /** Hides the view for good. */
+    hide: async () => {
+      disposeView()
+      await settle()
+    },
+    /** The build gets on while no page is there to say so. */
+    buildsOn: async (to: string) => {
+      dirty = true
+      phase = to
+      await new Promise((r) => setTimeout(r, 60))
     },
     /** What VS Code does when the view goes to another side bar. */
     move: async () => {
@@ -214,6 +227,48 @@ test('moving the view keeps a build whose canvas is closed', async () => {
   await t.post('buildState', over)
   await t.bringToFront(B)
   assert.deepEqual([t.view.title, t.refs.get(A), t.refs.get(B)], ['Agent (b)', 0, 1])
+})
+
+test('a build with its view hidden is saved as it goes, and let go of once over', async () => {
+  const t = setUp()
+  await t.start(A)
+  await t.post('buildState', building)
+  await t.close(A)
+  await t.hide()
+  const saves = () => t.calls.filter((c) => c === 'a:/project/save').length
+  assert.equal(saves(), 1)
+  await t.buildsOn('building')
+  assert.equal(saves(), 2, "saves what's new")
+  assert.equal(t.refs.get(A), 1, 'the build goes on')
+  await t.buildsOn('done')
+  assert.equal(saves(), 3)
+  assert.equal(t.refs.get(A), 0, 'nothing left to hold it for')
+  const looked = t.calls.length
+  await t.buildsOn('done')
+  assert.equal(t.calls.length, looked, 'and it stops looking')
+})
+
+test("a hidden build that can't be saved stays held", async () => {
+  const t = setUp({ saveFails: true })
+  await t.start(A)
+  await t.post('buildState', building)
+  await t.close(A)
+  await t.hide()
+  await t.buildsOn('done')
+  assert.equal(t.refs.get(A), 1)
+  assert.equal(await t.editor.holdsWork!(A), true)
+})
+
+test('a view that comes back takes over from the watching', async () => {
+  const t = setUp()
+  await t.start(A)
+  await t.post('buildState', building)
+  await t.close(A)
+  await t.move()
+  const looked = t.calls.length
+  await t.buildsOn('done')
+  assert.equal(t.calls.length, looked, 'the page reports the build now')
+  assert.deepEqual([t.view.title, t.refs.get(A)], ['Agent (a)', 1])
 })
 
 test('moving the view keeps a result not read yet, and an idle one follows the canvas', async () => {

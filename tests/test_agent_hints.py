@@ -515,6 +515,16 @@ def test_a_step_without_a_ref_gets_the_plans_problems(prepared):
     assert "ref must be unique" in error and "set `keep`" in error, error
 
 
+def test_a_step_with_a_malformed_category_gets_the_plans_problems(prepared):
+    session, anchor = prepared
+    b = staged(session, anchor)
+    for category in (["logistic_regression"], {"id": "x"}, None):
+        steps = _noisy_steps(anchor)
+        steps[1]["category"] = category
+        error = b.call_tool("plan_stage", {"steps": steps})["error"]
+        assert "stage plan has problems" in error and "step f2: unknown category" in error, error
+
+
 def test_a_library_copy_of_a_fit_must_say_what_to_keep(prepared, monkeypatch):
     import dataclasses
 

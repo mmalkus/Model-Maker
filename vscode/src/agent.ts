@@ -12,6 +12,9 @@ import { loadingHtml, type ModelEditorProvider, VIEW_TYPE, webviewHtml } from '.
 
 export const AGENT_VIEW_ID = 'modelmaker.agent'
 
+// The phases a build doesn't leave (as in AgentPage.tsx).
+const OVER = new Set(['done', 'done_with_errors', 'stopped', 'failed', 'discarded'])
+
 /** The project the view shows: a build that isn't over keeps it where it
  * is; else it follows the canvas in front. One that ended with its canvas
  * closed (`unseen`) stays too, so its result is there to read, until
@@ -33,12 +36,15 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
   private unseen = false
   // Counts the pages shown: a slow start for one since replaced is dropped.
   private showing = 0
+  // The next look at a build whose view is gone.
+  private watching: NodeJS.Timeout | undefined
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly backends: BackendManager,
     private readonly editor: ModelEditorProvider,
     private readonly log: vscode.OutputChannel,
+    private readonly watchMs = 5000,
   ) {
     editor.onOpenAgent = () => this.reveal()
     editor.holdsWork = (folder) => this.holdsWork(folder)
@@ -84,13 +90,47 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
     else this.show(target)
   }
 
-  /** The view is gone, but its project's backend stays held. */
+  /** The view is gone, moved or hidden, but its project's backend stays
+   * held until the build is over. */
   private detach(folder: string) {
-    this.showing++
+    const showing = ++this.showing
     this.bridge?.dispose()
     this.bridge = undefined
-    // In case it doesn't come back: the build's work so far.
     void this.save(folder)
+    this.watch(folder, showing)
+  }
+
+  /** With no page to say how the build goes, this asks the backend. */
+  private watch(folder: string, showing: number) {
+    this.watching = setTimeout(async () => {
+      if (await this.look(folder, showing)) this.watch(folder, showing)
+    }, this.watchMs)
+  }
+
+  /** Saves the build's work so far, and lets go of it once it's over.
+   * Returns whether to look again. */
+  private async look(folder: string, showing: number): Promise<boolean> {
+    let over: boolean
+    try {
+      const { build } = await (await this.backend(folder)).json<{ build: { phase: string } | null }>('/agent/builds/current')
+      over = !build || OVER.has(build.phase)
+    } catch {
+      return showing === this.showing
+    }
+    if (showing !== this.showing) return false
+    if (!over) {
+      await this.save(folder)
+      return showing === this.showing
+    }
+    const tell = this.live && !this.editor.isOpen(folder)
+    this.setBuild(false, false)
+    this.unseen = true
+    this.editor.postToCanvas(folder, 'buildChanged')
+    const saved = await this.save(folder)
+    if (tell) void this.tellEnded(folder, saved)
+    // Unsaved, it stays held for the canvas to save.
+    if (saved && showing === this.showing) this.show(undefined)
+    return false
   }
 
   /** Shows the project already held in a new view. */
@@ -114,6 +154,8 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
   }
 
   dispose() {
+    this.showing++
+    clearTimeout(this.watching)
     this.bridge?.dispose()
   }
 
@@ -222,9 +264,8 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
   private async save(folder: string): Promise<boolean> {
     try {
       if (!this.editor.isOpen(folder)) {
-        const backend = await this.backends.acquire(folder).finally(() => this.backends.release(folder))
         const graph = await this.graph(folder)
-        if (graph.dirty && graph.project_path) await backend.json('/project/save', { method: 'POST', body: {} })
+        if (graph.dirty && graph.project_path) await (await this.backend(folder)).json('/project/save', { method: 'POST', body: {} })
       }
       return true
     } catch (e) {
@@ -233,15 +274,19 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
     }
   }
 
+  /** The backend of a folder that is held already. */
+  private backend(folder: string) {
+    return this.backends.acquire(folder).finally(() => this.backends.release(folder))
+  }
+
   private async graph(folder: string) {
-    const backend = await this.backends.acquire(folder).finally(() => this.backends.release(folder))
-    return backend.json<{ dirty: boolean; project_path: string | null }>('/graph')
+    return (await this.backend(folder)).json<{ dirty: boolean; project_path: string | null }>('/graph')
   }
 
   /** A build ended with its canvas closed. */
-  private async buildEnded(folder: string) {
+  private async tellEnded(folder: string, saved: boolean) {
     const name = path.basename(folder)
-    if (await this.save(folder)) await this.offerCanvas(folder, `The AI build in ${name} has ended. Its work is saved in the project.`)
+    if (saved) await this.offerCanvas(folder, `The AI build in ${name} has ended. Its work is saved in the project.`)
     else await this.offerCanvas(folder, `The AI build in ${name} has ended, but its work couldn't be saved. Open the canvas to save it.`)
   }
 
@@ -269,7 +314,7 @@ export class AgentView implements vscode.WebviewViewProvider, vscode.Disposable 
         this.editor.postToCanvas(folder, 'buildChanged')
         if (ended && !this.editor.isOpen(folder)) {
           this.unseen = true
-          void this.buildEnded(folder)
+          void this.save(folder).then((saved) => this.tellEnded(folder, saved))
         }
         this.follow()
         return
