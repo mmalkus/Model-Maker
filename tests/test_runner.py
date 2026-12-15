@@ -862,3 +862,47 @@ def test_sample_mode_toggled_mid_run_does_not_change_what_that_run_produces(tmp_
     entry = runner.cache.get(runner.state["b_slow"].last_successful_key)
     assert entry.outputs["out"].data.height == 40
     assert "sample mode changed" in runner.stale_reason("b_slow")
+
+
+def _lazyframe_only_graph(tmp_path, group_by=None):
+    """read_csv feeding a block typed (and written) for a LazyFrame only."""
+    csv_path = tmp_path / "data.csv"
+    csv_path.write_text("a,g\n1,x\n2,x\n3,y\n")
+    code = (
+        "def with_top(df: pl.LazyFrame) -> pl.LazyFrame:\n"
+        "    top = df.select(pl.col('a').max()).collect(engine='streaming').item()\n"
+        "    return df.with_columns(top=pl.lit(top))\n"
+    )
+    lz = make_block("lz", "x", code=code, inputs=[PortSpec("df", lazy=True)], outputs=[PortSpec("out", lazy=True)])
+    lz.group_by = group_by
+    return Graph(
+        blocks={"src": make_block("src", "read_csv", params={"path": str(csv_path)}), "lz": lz},
+        wires={"w1": Wire("w1", "src", "out", "lz", "df")},
+    )
+
+
+def _tops(runner):
+    assert runner.status("lz") == "green", runner.state["lz"].last_error
+    out = runner.cache.get(runner.state["lz"].last_successful_key).outputs["out"]
+    return out.data.sort("a")["top"].to_list()
+
+
+def test_a_lazyframe_typed_input_gets_a_lazyframe_in_an_ordinary_run(tmp_path):
+    runner = Runner(_lazyframe_only_graph(tmp_path), CacheStore())
+    runner.refresh("src")
+    runner.run_all()
+    assert _tops(runner) == [3, 3, 3]
+
+
+def test_a_lazyframe_typed_input_gets_a_lazyframe_in_a_grouped_run(tmp_path):
+    runner = Runner(_lazyframe_only_graph(tmp_path, group_by="g"), CacheStore())
+    runner.refresh("src")
+    runner.run_all()
+    assert _tops(runner) == [2, 2, 3]
+
+
+def test_a_lazyframe_typed_input_gets_a_lazyframe_when_streaming_from_a_cached_source(tmp_path):
+    runner = Runner(_lazyframe_only_graph(tmp_path), CacheStore())
+    runner.refresh("src")  # cached, so the block runs on its own, not fused
+    runner.run_all_streaming()
+    assert _tops(runner) == [3, 3, 3]

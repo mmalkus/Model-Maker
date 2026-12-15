@@ -207,3 +207,12 @@ def test_compile_graph_rejects_a_fan_out_region(tmp_path):
     runner.run_to_here("b_collect")
     with pytest.raises(CompileError, match="fan-out"):
         compile_graph(graph, runner=runner)
+
+
+def test_a_lazyframe_typed_region_block_gets_a_lazyframe(tmp_path):
+    graph = _bootstrap_ci_graph(tmp_path, n_iterations=3)
+    code = "def lazy_mean(df: pl.LazyFrame) -> pl.DataFrame:\n    return df.select(pl.col('x').mean().alias('mean')).collect()\n"
+    graph.blocks["b_mean"] = make_block("b_mean", "x", code=code, inputs=[PortSpec("df")], outputs=[PortSpec("out")])
+    runner = Runner(graph, CacheStore())
+    runner.run_block("b_read")
+    assert runner.run_to_here("b_collect") == "green", runner.state["b_collect"].last_error

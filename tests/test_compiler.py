@@ -553,6 +553,28 @@ def test_stream_true_hands_a_fused_stretch_on_uncollected_to_a_lazyframe_input(t
     assert _exec(source)["lz"]["a"].to_list() == [2, 3]
 
 
+def test_stream_true_reuses_a_collected_exit_for_a_lazyframe_input(tmp_path):
+    # `filt` is collected for `eg` anyway, so `lz` must not re-run its plan.
+    graph = _scan_feeding(tmp_path, make_block("filt", "filter", params={"expr": "a > 1"}))
+    graph.blocks["eg"] = _frame_block("eg", _EAGER_ONLY)
+    graph.blocks["lz"] = _frame_block("lz", _LAZY_ONLY, lazy_out=True)
+    graph.wires["w2"] = Wire("w2", "filt", "out", "eg", "df")
+    graph.wires["w3"] = Wire("w3", "filt", "out", "lz", "df")
+    source = compile_graph(graph, stream=True)
+    assert "fn_lz(df=filt.lazy())" in source
+    ns = _exec(source)
+    assert ns["eg"].height == 1
+    assert ns["lz"]["a"].to_list() == [2, 3]
+
+
+def test_a_block_named_in_output_blocks_is_collected_even_for_a_lazyframe_input(tmp_path):
+    graph = _scan_feeding(tmp_path, _frame_block("lz", _LAZY_ONLY, lazy_out=True))
+    source = compile_graph(graph, output_blocks=["src", "lz"])
+    assert "src = src.collect()" in source and "fn_lz(df=src.lazy())" in source
+    ns = _exec(source)
+    assert ns["src"].height == ns["lz"].height == 3
+
+
 @pytest.mark.parametrize(
     "annotation, lazy",
     [
@@ -561,6 +583,8 @@ def test_stream_true_hands_a_fused_stretch_on_uncollected_to_a_lazyframe_input(t
         ("'pl.LazyFrame'", True),
         ("pl.LazyFrame | None", True),
         ("Optional[pl.LazyFrame]", True),
+        ("Union[pl.LazyFrame, None]", True),
+        ("Union[pl.DataFrame, pl.LazyFrame]", False),
         ("pl.DataFrame", False),
         ("pl.DataFrame | pl.LazyFrame", False),
         ("list[pl.LazyFrame]", False),
@@ -569,6 +593,6 @@ def test_stream_true_hands_a_fused_stretch_on_uncollected_to_a_lazyframe_input(t
 def test_lazyframe_annotations_are_recognised(annotation, lazy):
     import ast
 
-    from modelmaker.compiler import _is_lazy_annotation
+    from modelmaker.signature import is_lazy_annotation
 
-    assert _is_lazy_annotation(ast.parse(annotation, mode="eval").body) is lazy
+    assert is_lazy_annotation(ast.parse(annotation, mode="eval").body) is lazy

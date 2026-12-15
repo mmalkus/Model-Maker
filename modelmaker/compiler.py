@@ -11,7 +11,7 @@ from .blocks.base import BlockDefinition
 from .graph import Graph
 from .packet import ColumnRole, DataFramePacket, resolve_role_column
 from .runner import FusionGroup, _fusable_block
-from .signature import SignatureError, function_node
+from .signature import SignatureError, function_node, is_lazy_annotation, lazyframe_params
 from .util import ROLE_PARAM_NAMES, accepts_param, find_role_param
 
 
@@ -102,38 +102,20 @@ def _alloc_output_vars(
     return varlist
 
 
-def _is_lazy_annotation(node: ast.expr | None) -> bool:
-    """Whether an annotation says "a pl.LazyFrame and nothing else" (None
-    aside). `pl.DataFrame | pl.LazyFrame` isn't: either works there, so a
-    DataFrame, what every block gets by default, is the safe choice."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):  # a quoted annotation
-        try:
-            node = ast.parse(node.value, mode="eval").body
-        except SyntaxError:
-            return False
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        sides = [n for n in (node.left, node.right) if not (isinstance(n, ast.Constant) and n.value is None)]
-        return bool(sides) and all(_is_lazy_annotation(n) for n in sides)
-    if isinstance(node, ast.Subscript) and ast.unparse(node.value).split(".")[-1] == "Optional":
-        return _is_lazy_annotation(node.slice)
-    return node is not None and ast.unparse(node).split(".")[-1] == "LazyFrame"
-
-
 def _lazy_ports(definition: BlockDefinition) -> tuple[set[str], set[str]]:
     """(inputs that must be handed a LazyFrame, outputs that come back as
     one). An input's `lazy` flag isn't enough for the first: it says the
     function *also* works on a LazyFrame, while a `df: pl.LazyFrame`
     annotation says it needs one. An output counts by flag or annotation."""
     node = function_node(definition.code, definition.id)
-    args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
-    inputs = {a.arg for a in args if _is_lazy_annotation(a.annotation)} & {p.name for p in definition.inputs}
+    inputs = lazyframe_params(node) & {p.name for p in definition.inputs}
     returns: list[ast.expr | None] = [node.returns]
     if len(definition.outputs) > 1:
         ret = node.returns
         is_tuple = isinstance(ret, ast.Subscript) and isinstance(ret.slice, ast.Tuple)
         returns = list(ret.slice.elts) if is_tuple else []
     returns += [None] * (len(definition.outputs) - len(returns))
-    outputs = {p.name for p, ann in zip(definition.outputs, returns) if p.lazy or _is_lazy_annotation(ann)}
+    outputs = {p.name for p, ann in zip(definition.outputs, returns) if p.lazy or is_lazy_annotation(ann)}
     return inputs, outputs
 
 
@@ -244,7 +226,8 @@ def _fused_group_call_lines(
 
     An exit in `lazy_only` (everything it feeds outside the group takes a
     LazyFrame) isn't collected; its consumers get its `_lz_` variable,
-    recorded in `lazy_vars` like every member's."""
+    recorded in `lazy_vars`. A collected exit's consumers all read the
+    collected DataFrame, so nothing runs the plan a second time."""
     member_set = set(group.members)
     lines: list[str] = [f"# --- Fused (streaming): {', '.join(group.members)} ---"]
     lazy_var = {bid: f"_lz_{_sanitize(bid)}" for bid in group.members}
@@ -261,8 +244,9 @@ def _fused_group_call_lines(
             kwarg_pairs.append((pname, repr(pval)))
         call = f"{fn_names[bid]}({', '.join(f'{k}={v}' for k, v in kwarg_pairs)})"
         lines.append(f"{lazy_var[bid]} = {call}")
-        # .lazy(): a member may hand back a DataFrame; a no-op otherwise.
-        lazy_vars[(bid, block.outputs[0].name)] = f"{lazy_var[bid]}.lazy()"
+        if bid in lazy_only:
+            # .lazy(): a member may hand back a DataFrame; a no-op otherwise.
+            lazy_vars[(bid, block.outputs[0].name)] = f"{lazy_var[bid]}.lazy()"
 
     exits = [bid for bid in group.members if bid in group.exits and bid not in lazy_only]
     if not exits:
@@ -459,7 +443,9 @@ def compile_graph(
             if bid in fused_group_of and fused_group_of[bid] is fused_group_of.get(wire.from_block):
                 continue
             (read_lazy if takes_lazy else read_eager).add((wire.from_block, wire.from_port))
-    lazy_only_exits = {b for b, _ in read_lazy - read_eager} - set(output_blocks or [])
+    # A block named in `output_blocks` is asked for as a DataFrame variable.
+    requested = set(output_blocks or [])
+    lazy_only_exits = {b for b, _ in read_lazy - read_eager} - requested
 
     call_lines: list[str] = []
     # An output left uncollected for its LazyFrame consumers is in
@@ -554,12 +540,13 @@ def compile_graph(
             # A lazy output (e.g. read_csv's scan) stays lazy for the blocks
             # that take a LazyFrame, and is collected for those that take a
             # DataFrame -- into a variable of its own when it feeds both.
-            # One nothing reads is a result, so it's collected too.
+            # One nothing reads is a result, and one in `output_blocks` was
+            # asked for, so those are collected under their own name.
             for port, var in zip(out_ports, varlist):
                 if port not in lazy_outputs[bid]:
                     continue
                 source = (bid, port)
-                if source in read_lazy:
+                if source in read_lazy and bid not in requested:
                     lazy_vars[source] = var
                     if source not in read_eager:
                         continue
