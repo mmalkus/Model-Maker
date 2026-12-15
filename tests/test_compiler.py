@@ -464,3 +464,111 @@ def test_stream_true_splits_around_a_non_fusable_custom_block(tmp_path):
     exec(compile(source, "<compiled>", "exec"), ns)
     engine_out = runner.cache.get(runner.state["b_custom"].last_successful_key).outputs["out"]
     assert ns["b_custom"].to_dicts() == engine_out.data.to_dicts()
+
+
+# A block written for a LazyFrame only, like the one in a real project whose
+# compiled script crashed: handed a DataFrame, its own .collect() fails.
+_LAZY_ONLY = (
+    "def {name}(df: pl.LazyFrame) -> pl.LazyFrame:\n"
+    "    top = df.select(pl.col('a').max()).collect(engine='streaming').item()\n"
+    "    return df.with_columns(top=pl.lit(top))\n"
+)
+_EAGER_ONLY = "def {name}(df: pl.DataFrame) -> pl.DataFrame:\n    return df.head(df.height - 1)\n"
+
+
+def _frame_block(bid, code, lazy_out=False, **kw):
+    return make_block(
+        bid, "x", code=code.format(name=f"fn_{bid}"), inputs=[PortSpec("df")], outputs=[PortSpec("out", lazy=lazy_out)], **kw
+    )
+
+
+def _scan_feeding(tmp_path, *blocks):
+    """read_csv (a lazy output) wired to each of `blocks`."""
+    csv_path = tmp_path / "data.csv"
+    csv_path.write_text("a,g\n1,x\n2,x\n3,y\n")
+    graph = Graph(blocks={"src": make_block("src", "read_csv", params={"path": str(csv_path)})})
+    for b in blocks:
+        graph.blocks[b.id] = b
+        graph.wires[f"w_{b.id}"] = Wire(f"w_{b.id}", "src", "out", b.id, "df")
+    return graph
+
+
+def _exec(source):
+    ns = {}
+    exec(compile(source, "<compiled>", "exec"), ns)
+    return ns
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_lazy_output_is_not_collected_for_a_lazyframe_input(tmp_path, stream):
+    graph = _scan_feeding(tmp_path, _frame_block("lz", _LAZY_ONLY, lazy_out=True))
+    source = compile_graph(graph, stream=stream)
+    assert "src.collect()" not in source
+    assert "fn_lz(df=src)" in source
+    assert _exec(source)["lz"]["top"].to_list() == [3, 3, 3]
+
+
+def test_lazy_output_is_collected_for_a_dataframe_input(tmp_path):
+    source = compile_graph(_scan_feeding(tmp_path, _frame_block("eg", _EAGER_ONLY)))
+    assert "src = src.collect()" in source
+    assert _exec(source)["eg"].height == 2
+
+
+def test_lazy_output_feeding_both_kinds_of_input_gets_a_separate_collected_variable(tmp_path):
+    graph = _scan_feeding(tmp_path, _frame_block("eg", _EAGER_ONLY), _frame_block("lz", _LAZY_ONLY, lazy_out=True))
+    source = compile_graph(graph)
+    assert "src_df = src.collect()" in source
+    assert "fn_eg(df=src_df)" in source and "fn_lz(df=src)" in source
+    ns = _exec(source)
+    assert ns["eg"].height == 2
+    assert ns["lz"].height == 3
+
+
+def test_dataframe_output_is_made_lazy_for_a_lazyframe_input_and_back(tmp_path):
+    # eager -> lazy-only -> eager. The lazy block's output port carries no
+    # `lazy` flag: its return annotation is what says it needs collecting.
+    graph = _scan_feeding(tmp_path, _frame_block("eg", _EAGER_ONLY))
+    graph.blocks["lz"] = _frame_block("lz", _LAZY_ONLY)
+    graph.blocks["last"] = _frame_block("last", _EAGER_ONLY)
+    graph.wires["w2"] = Wire("w2", "eg", "out", "lz", "df")
+    graph.wires["w3"] = Wire("w3", "lz", "out", "last", "df")
+    source = compile_graph(graph)
+    assert "fn_lz(df=eg.lazy())" in source
+    assert _exec(source)["last"].to_dicts() == [{"a": 1, "g": "x", "top": 2}]
+
+
+def test_grouped_lazyframe_block_compiles_to_a_working_script(tmp_path):
+    block = _frame_block("lz", _LAZY_ONLY, lazy_out=True)
+    block.group_by = "g"
+    out = _exec(compile_graph(_scan_feeding(tmp_path, block)))["lz"]
+    assert out.sort("a")["top"].to_list() == [2, 2, 3]
+
+
+def test_stream_true_hands_a_fused_stretch_on_uncollected_to_a_lazyframe_input(tmp_path):
+    graph = _scan_feeding(tmp_path, make_block("filt", "filter", params={"expr": "a > 1"}))
+    graph.blocks["lz"] = _frame_block("lz", _LAZY_ONLY, lazy_out=True)
+    graph.wires["w2"] = Wire("w2", "filt", "out", "lz", "df")
+    source = compile_graph(graph, stream=True)
+    assert "collect_all" not in source
+    assert _exec(source)["lz"]["a"].to_list() == [2, 3]
+
+
+@pytest.mark.parametrize(
+    "annotation, lazy",
+    [
+        ("pl.LazyFrame", True),
+        ("LazyFrame", True),
+        ("'pl.LazyFrame'", True),
+        ("pl.LazyFrame | None", True),
+        ("Optional[pl.LazyFrame]", True),
+        ("pl.DataFrame", False),
+        ("pl.DataFrame | pl.LazyFrame", False),
+        ("list[pl.LazyFrame]", False),
+    ],
+)
+def test_lazyframe_annotations_are_recognised(annotation, lazy):
+    import ast
+
+    from modelmaker.compiler import _is_lazy_annotation
+
+    assert _is_lazy_annotation(ast.parse(annotation, mode="eval").body) is lazy

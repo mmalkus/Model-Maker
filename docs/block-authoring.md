@@ -167,6 +167,8 @@ parameters the app fills in (`output_dir`, `block_id`, role params such as
 - `"lazy": true` on an **output** port means the function returns a
   `pl.LazyFrame` (an input block's `pl.scan_csv(...)`, say). The engine
   collects it, pushing sample mode's row cap into the scan first.
+  A compiled script collects it only for inputs that take a DataFrame: an
+  input annotated `df: pl.LazyFrame` gets the uncollected plan.
 - An output block with no outputs and one lazy input is a **sink**. In a
   streaming run it receives its upstream's uncollected plan.
   `df.lazy().sink_csv(path)` works whether it gets a DataFrame or a
