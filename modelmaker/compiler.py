@@ -11,7 +11,7 @@ from .blocks.base import BlockDefinition
 from .graph import Graph
 from .packet import ColumnRole, DataFramePacket, resolve_role_column
 from .runner import FusionGroup, _fusable_block
-from .signature import SignatureError
+from .signature import SignatureError, function_node, is_lazy_annotation, lazyframe_params
 from .util import ROLE_PARAM_NAMES, accepts_param, find_role_param
 
 
@@ -102,6 +102,23 @@ def _alloc_output_vars(
     return varlist
 
 
+def _lazy_ports(definition: BlockDefinition) -> tuple[set[str], set[str]]:
+    """(inputs that must be handed a LazyFrame, outputs that come back as
+    one). An input's `lazy` flag isn't enough for the first: it says the
+    function *also* works on a LazyFrame, while a `df: pl.LazyFrame`
+    annotation says it needs one. An output counts by flag or annotation."""
+    node = function_node(definition.code, definition.id)
+    inputs = lazyframe_params(node) & {p.name for p in definition.inputs}
+    returns: list[ast.expr | None] = [node.returns]
+    if len(definition.outputs) > 1:
+        ret = node.returns
+        is_tuple = isinstance(ret, ast.Subscript) and isinstance(ret.slice, ast.Tuple)
+        returns = list(ret.slice.elts) if is_tuple else []
+    returns += [None] * (len(definition.outputs) - len(returns))
+    outputs = {p.name for p, ann in zip(definition.outputs, returns) if p.lazy or is_lazy_annotation(ann)}
+    return inputs, outputs
+
+
 def _build_compile_fusion_groups(graph: Graph, order: list[str], must_exit: set[str]) -> list[FusionGroup]:
     """Compiler-side counterpart of Runner._build_fusion_groups (see
     runner.py for the full design): groups `order` (the whole reachable
@@ -179,6 +196,14 @@ def _build_compile_fusion_groups(graph: Graph, order: list[str], must_exit: set[
     return groups
 
 
+def _lazy_expr(
+    source: tuple[str, str], var_names: dict[tuple[str, str], str], lazy_vars: dict[tuple[str, str], str]
+) -> str:
+    """The script expression for an output as a LazyFrame: its uncollected
+    variable when there is one, else its DataFrame made lazy."""
+    return lazy_vars.get(source) or f"{var_names[source]}.lazy()"
+
+
 def _fused_group_call_lines(
     group: FusionGroup,
     graph: Graph,
@@ -186,6 +211,8 @@ def _fused_group_call_lines(
     var_names: dict[tuple[str, str], str],
     used_var_names: set[str],
     claimed: dict[tuple[str, str], str],
+    lazy_vars: dict[tuple[str, str], str],
+    lazy_only: set[str],
 ) -> list[str]:
     """Emit one fusion group (see _build_compile_fusion_groups) as a
     single polars lazy plan: every member becomes a `_lz_<id> = fn(...)`
@@ -195,7 +222,12 @@ def _fused_group_call_lines(
     the same unbroken plan), and the group's exit(s) are collected
     together in one `pl.collect_all(..., engine="streaming")` call, which
     applies common-subplan elimination across them so a shared upstream
-    stretch (fan-out) is computed once even when it feeds two exits."""
+    stretch (fan-out) is computed once even when it feeds two exits.
+
+    An exit in `lazy_only` (everything it feeds outside the group takes a
+    LazyFrame) isn't collected; its consumers get its `_lz_` variable,
+    recorded in `lazy_vars`. A collected exit's consumers all read the
+    collected DataFrame, so nothing runs the plan a second time."""
     member_set = set(group.members)
     lines: list[str] = [f"# --- Fused (streaming): {', '.join(group.members)} ---"]
     lazy_var = {bid: f"_lz_{_sanitize(bid)}" for bid in group.members}
@@ -207,13 +239,18 @@ def _fused_group_call_lines(
             if wire.from_block in member_set:
                 kwarg_pairs.append((port, lazy_var[wire.from_block]))
             else:
-                kwarg_pairs.append((port, f"{var_names[(wire.from_block, wire.from_port)]}.lazy()"))
+                kwarg_pairs.append((port, _lazy_expr((wire.from_block, wire.from_port), var_names, lazy_vars)))
         for pname, pval in block.params.items():
             kwarg_pairs.append((pname, repr(pval)))
         call = f"{fn_names[bid]}({', '.join(f'{k}={v}' for k, v in kwarg_pairs)})"
         lines.append(f"{lazy_var[bid]} = {call}")
+        if bid in lazy_only:
+            # .lazy(): a member may hand back a DataFrame; a no-op otherwise.
+            lazy_vars[(bid, block.outputs[0].name)] = f"{lazy_var[bid]}.lazy()"
 
-    exits = [bid for bid in group.members if bid in group.exits]
+    exits = [bid for bid in group.members if bid in group.exits and bid not in lazy_only]
+    if not exits:
+        return lines
     exit_vars = [
         _alloc_output_vars(bid, graph.blocks[bid], [graph.blocks[bid].outputs[0].name], var_names, used_var_names, claimed)[0]
         for bid in exits
@@ -342,7 +379,8 @@ def compile_graph(
     wants_output_dir: dict[str, bool] = {}
     wants_block_id: dict[str, bool] = {}
     wants_role_params: dict[str, dict[ColumnRole, str]] = {}
-    lazy_outputs: dict[str, list[str]] = {}
+    lazy_inputs: dict[str, set[str]] = {}
+    lazy_outputs: dict[str, set[str]] = {}
     def_lines: list[str] = []
     helper_lines: list[str] = []
     requirements: dict[str, None] = {}
@@ -367,7 +405,7 @@ def compile_graph(
         wants_role_params[bid] = {
             role: role_param for role in ROLE_PARAM_NAMES if (role_param := find_role_param(sig, role)) is not None
         }
-        lazy_outputs[bid] = [p.name for p in definition.outputs if p.lazy]
+        lazy_inputs[bid], lazy_outputs[bid] = _lazy_ports(definition)
         requirements.update(dict.fromkeys(definition.requires))
         existing_fn_name = seen_fns.get(definition.sha)
         if existing_fn_name is not None:
@@ -393,7 +431,26 @@ def compile_graph(
         def_lines.append("")
         def_lines.append("")
 
+    # Which outputs are read as a LazyFrame, and which as a DataFrame: a lazy
+    # output is collected only for the latter. A grouped block always reads
+    # a DataFrame (it partitions it, see _grouped_call_lines).
+    read_lazy: set[tuple[str, str]] = set()
+    read_eager: set[tuple[str, str]] = set()
+    for bid in order:
+        for port, wire in graph.input_wires(bid).items():
+            takes_lazy = bid in fused_group_of or (port in lazy_inputs[bid] and not graph.blocks[bid].group_by)
+            # Wires inside one fused group never need a variable of their own.
+            if bid in fused_group_of and fused_group_of[bid] is fused_group_of.get(wire.from_block):
+                continue
+            (read_lazy if takes_lazy else read_eager).add((wire.from_block, wire.from_port))
+    # A block named in `output_blocks` is asked for as a DataFrame variable.
+    requested = set(output_blocks or [])
+    lazy_only_exits = {b for b, _ in read_lazy - read_eager} - requested
+
     call_lines: list[str] = []
+    # An output left uncollected for its LazyFrame consumers is in
+    # `lazy_vars`; `var_names` holds the variable DataFrame consumers read.
+    lazy_vars: dict[tuple[str, str], str] = {}
     var_names: dict[tuple[str, str], str] = {}
     # Seeded with every function name too, so an output variable can never
     # rebind a function a later call site still needs.
@@ -419,7 +476,11 @@ def compile_graph(
             if id(group) in emitted_groups:
                 continue  # already emitted in full when we reached the group's first member
             emitted_groups.add(id(group))
-            call_lines.extend(_fused_group_call_lines(group, graph, fn_names, var_names, used_var_names, claimed_port_names))
+            call_lines.extend(
+                _fused_group_call_lines(
+                    group, graph, fn_names, var_names, used_var_names, claimed_port_names, lazy_vars, lazy_only_exits
+                )
+            )
             call_lines.append("")
             continue
 
@@ -431,7 +492,11 @@ def compile_graph(
         dataframe_ports = {p.name for p in block.inputs if p.type == "dataframe"}
         kwarg_pairs: list[tuple[str, str]] = []
         for port, wire in sorted(graph.input_wires(bid).items()):
-            kwarg_pairs.append((port, var_names[(wire.from_block, wire.from_port)]))
+            source = (wire.from_block, wire.from_port)
+            if port in lazy_inputs[bid] and not block.group_by:
+                kwarg_pairs.append((port, _lazy_expr(source, var_names, lazy_vars)))
+            else:
+                kwarg_pairs.append((port, var_names[source]))
         for pname, pval in block.params.items():
             kwarg_pairs.append((pname, repr(pval)))
         for role, role_param in wants_role_params[bid].items():
@@ -461,18 +526,32 @@ def compile_graph(
         varlist = _alloc_output_vars(bid, block, out_ports, var_names, used_var_names, claimed_port_names)
 
         if block.group_by:
-            call_lines.extend(_grouped_call_lines(bid, block, fn_names[bid], dataframe_ports, kwarg_pairs, varlist))
+            call_lines.extend(
+                _grouped_call_lines(
+                    bid, block, fn_names[bid], dataframe_ports, kwarg_pairs, varlist, lazy_inputs[bid], lazy_outputs[bid]
+                )
+            )
         else:
             call = f"{fn_names[bid]}({', '.join(f'{k}={v}' for k, v in kwarg_pairs)})"
             if not out_ports:
                 call_lines.append(call)
             else:
                 call_lines.append(f"{', '.join(varlist)} = {call}" if len(varlist) > 1 else f"{varlist[0]} = {call}")
-            # A lazy output (e.g. read_csv's scan) is collected right away:
-            # every other block in the script expects a DataFrame.
+            # A lazy output (e.g. read_csv's scan) stays lazy for the blocks
+            # that take a LazyFrame, and is collected for those that take a
+            # DataFrame -- into a variable of its own when it feeds both.
+            # One nothing reads is a result, and one in `output_blocks` was
+            # asked for, so those are collected under their own name.
             for port, var in zip(out_ports, varlist):
-                if port in lazy_outputs[bid]:
-                    call_lines.append(f"{var} = {var}.collect()")
+                if port not in lazy_outputs[bid]:
+                    continue
+                source = (bid, port)
+                if source in read_lazy and bid not in requested:
+                    lazy_vars[source] = var
+                    if source not in read_eager:
+                        continue
+                    var_names[source] = _unique_name(f"{var}_df", used_var_names)
+                call_lines.append(f"{var_names[source]} = {var}.collect()")
         call_lines.append("")
 
     header = [
@@ -575,6 +654,8 @@ def _grouped_call_lines(
     dataframe_ports: set[str],
     kwarg_pairs: list[tuple[str, str]],
     varlist: list[str],
+    lazy_inputs: set[str],
+    lazy_outputs: set[str],
 ) -> list[str]:
     """Emit a group_by block's call as a partition/dispatch/recombine
     sequence instead of a single call -- mirrors Runner._run_grouped, but
@@ -590,6 +671,19 @@ def _grouped_call_lines(
     group_col = block.group_by
     max_workers = block.max_workers or 4
     suffix = bid
+
+    # Partitions are DataFrames, and so is what gets recombined: a function
+    # written for LazyFrames is converted to and from at each group's call.
+    task_call = [f"    _kwargs[{k!r}] = _kwargs[{k!r}].lazy()" for k, _ in df_pairs if k in lazy_inputs]
+    lazy_at = [i for i, p in enumerate(block.outputs) if p.name in lazy_outputs]
+    if not lazy_at:
+        task_call.append(f"    return {fn_name}(**_kwargs)")
+    elif len(block.outputs) == 1:
+        task_call.append(f"    return {fn_name}(**_kwargs).collect()")
+    else:
+        task_call.append(f"    _out = list({fn_name}(**_kwargs))")
+        task_call += [f"    _out[{i}] = _out[{i}].collect()" for i in lazy_at]
+        task_call.append("    return tuple(_out)")
 
     lines = [
         f"_df_kwargs_{suffix} = {{{', '.join(f'{k!r}: {v}' for k, v in df_pairs)}}}",
@@ -614,7 +708,7 @@ def _grouped_call_lines(
         f"    for _port, _parts in _partitions_{suffix}.items():",
         "        if _gval in _parts:",
         "            _kwargs[_port] = _parts[_gval]",
-        f"    return {fn_name}(**_kwargs)",
+        *task_call,
         "",
         f"with ThreadPoolExecutor(max_workers=min({max_workers}, _n_groups_{suffix})) as _ex:",
         f"    _raw_{suffix} = dict(zip(_group_values_{suffix}, _ex.map(_task_{suffix}, _group_values_{suffix})))",

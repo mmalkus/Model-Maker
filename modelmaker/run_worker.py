@@ -42,6 +42,27 @@ def resolve_fn(category: str, code: str | None):
     return BLOCK_REGISTRY[category].fn
 
 
+def _lazy_where_typed(category: str, code: str | None, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """`kwargs` with each DataFrame bound for a parameter typed
+    `pl.LazyFrame` made lazy: blocks hand each other DataFrames, and a
+    function written for a LazyFrame may call what only that has
+    (.collect(), say). Read from the source, as the compiler does, so a run
+    and a compiled script agree."""
+    import polars as pl
+
+    from .signature import SignatureError, function_node, lazyframe_params
+
+    if code is None:
+        from .blocks.base import BLOCK_REGISTRY
+
+        code = BLOCK_REGISTRY[category].code
+    try:
+        lazy = lazyframe_params(function_node(code, category))
+    except SignatureError:  # not a plain def: nothing to go by
+        return kwargs
+    return {k: v.lazy() if k in lazy and isinstance(v, pl.DataFrame) else v for k, v in kwargs.items()}
+
+
 # Guarding a LazyFrame's collect against running the machine out of memory
 # (see _collect_lazy). MODELMAKER_COLLECT_LIMIT_MB sets the limit outright;
 # 0 turns the guard off. Otherwise the Settings panel's Memory section
@@ -494,7 +515,7 @@ def run_worker_entry(
     input block, see _collect -- so the row cap reaches the scan."""
     try:
         fn = resolve_fn(category, code)
-        result = fn(**kwargs)
+        result = fn(**_lazy_where_typed(category, code, kwargs))
         if isinstance(result, tuple):
             result = tuple(_collect(v, sample_rows) for v in result)
         else:
@@ -640,7 +661,7 @@ def run_iteration_entry(
             if step["wants_iteration_index"]:
                 kwargs["_iteration_index"] = iteration_index
             fn = resolve_fn(step["category"], step.get("code"))
-            raw = fn(**kwargs)
+            raw = fn(**_lazy_where_typed(step["category"], step.get("code"), kwargs))
             raw = tuple(_collect(v, None) for v in raw) if isinstance(raw, tuple) else _collect(raw, None)
             n_out = step["n_outputs"]
             outputs_by_id[step["id"]] = (raw,) if n_out <= 1 else tuple(raw)

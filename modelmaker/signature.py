@@ -201,6 +201,31 @@ def function_node(code: str, name: str) -> ast.FunctionDef | ast.AsyncFunctionDe
     return found
 
 
+def is_lazy_annotation(node: ast.expr | None) -> bool:
+    """Whether an annotation says "a pl.LazyFrame and nothing else" (None
+    aside). `pl.DataFrame | pl.LazyFrame` isn't: either works there, so a
+    DataFrame, what every block gets by default, is the safe choice."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):  # a quoted annotation
+        try:
+            node = ast.parse(node.value, mode="eval").body
+        except SyntaxError:
+            return False
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        sides = [n for n in (node.left, node.right) if not (isinstance(n, ast.Constant) and n.value is None)]
+        return bool(sides) and all(is_lazy_annotation(n) for n in sides)
+    if isinstance(node, ast.Subscript) and ast.unparse(node.value).split(".")[-1] in ("Optional", "Union"):
+        members = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        members = [n for n in members if not (isinstance(n, ast.Constant) and n.value is None)]
+        return bool(members) and all(is_lazy_annotation(n) for n in members)
+    return node is not None and ast.unparse(node).split(".")[-1] == "LazyFrame"
+
+
+def lazyframe_params(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """The parameters that must be handed a pl.LazyFrame, by annotation."""
+    args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+    return {a.arg for a in args if is_lazy_annotation(a.annotation)}
+
+
 def _assigned_names(node: ast.stmt) -> set[str]:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return {node.name}
